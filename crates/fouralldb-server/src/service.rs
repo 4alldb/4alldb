@@ -212,7 +212,7 @@ pub async fn start_edition(
     tracing::info!(target: "4alldbd", "{}", log_msg(&cfg, "log.ready", &[("address", addr.to_string()), ("version", env!("CARGO_PKG_VERSION").into())]));
     let (tx, rx) = watch::channel(false);
     let cfg = Arc::new(cfg);
-    let task = tokio::spawn(accept_loop(listener, tls, dbs, cfg, rx));
+    let task = tokio::spawn(accept_loop(listener, tls, dbs, edition.name(), cfg, rx));
     Ok(Running {
         addr,
         engine,
@@ -237,6 +237,7 @@ async fn accept_loop(
     listener: TcpListener,
     tls: Option<tokio_rustls::TlsAcceptor>,
     dbs: Arc<dyn Host>,
+    edition: &'static str,
     cfg: Arc<Config>,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -271,7 +272,7 @@ async fn accept_loop(
                     };
                     match permit {
                         Ok(p) => {
-                            connection(stream, dbs, cfg, stop).await;
+                            connection(stream, dbs, edition, cfg, stop).await;
                             drop(p);
                         }
                         Err(_) => refuse(stream, &cfg).await,
@@ -474,6 +475,7 @@ impl BinaryIo for NetIo {
 
 struct Conn {
     engine: Arc<Engine>,
+    edition: &'static str,
     dbs: Arc<dyn Host>,
     hello_database: Option<String>,
     cfg: Arc<Config>,
@@ -515,6 +517,7 @@ impl Conn {
 async fn connection(
     stream: Box<dyn Io>,
     dbs: Arc<dyn Host>,
+    edition: &'static str,
     cfg: Arc<Config>,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -535,6 +538,7 @@ async fn connection(
     let default_lang = Lang::parse(&cfg.default_language).unwrap_or(Lang::EnUs);
     let mut c = Conn {
         engine,
+        edition,
         dbs,
         hello_database: None,
         cfg,
@@ -665,7 +669,7 @@ async fn connection(
                     .hello_database
                     .clone()
                     .unwrap_or_else(|| DEFAULT_DATABASE.into());
-                let ack = json!({"protocol": PROTOCOL_VERSION, "server": env!("CARGO_PKG_VERSION"), "language": c.lang(None).tag(), "auth": ["password", "token"], "database": database, "warnings": warnings});
+                let ack = json!({"protocol": PROTOCOL_VERSION, "server": env!("CARGO_PKG_VERSION"), "edition": c.edition, "language": c.lang(None).tag(), "auth": ["password", "token"], "database": database, "warnings": warnings});
                 c.send(Kind::HelloAck, 0, &ack).await;
             }
             (Kind::Hello, true, _) => {

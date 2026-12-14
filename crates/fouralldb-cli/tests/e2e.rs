@@ -958,10 +958,12 @@ fn format_switches_confirm_in_the_session_language_and_change_the_output() {
 }
 
 // @id TEST-UI-cli-034 @fr OR-08 @type UI
+// Changed at the requester's demand: `\v` names the product, the server version and its edition.
 #[test]
-fn the_v_command_shows_client_server_and_protocol_versions_in_the_session_language() {
+fn the_v_command_names_the_server_version_and_edition_in_every_language() {
     let s = Server::start(&[]);
-    let run = |lang: &str| {
+    let line = format!("4allDB {} - Community", env!("CARGO_PKG_VERSION"));
+    for lang in ["en-US", "pt-BR"] {
         let o = shell(
             &s,
             &["--user", "admin", "--lang", lang],
@@ -969,23 +971,13 @@ fn the_v_command_shows_client_server_and_protocol_versions_in_the_session_langua
             &[("FOURALLDB_PASSWORD", PW)],
         );
         assert!(o.status.success(), "{}", err(&o));
-        out(&o)
-    };
-    let v = env!("CARGO_PKG_VERSION");
-    let en = run("en-US");
-    assert!(
-        en.matches(&format!("4alldb {v}")).count() >= 3,
-        "banner + \\v + \\version: {en}"
-    );
-    assert!(
-        en.contains(&format!("server {v}")) && en.contains("protocol"),
-        "{en}"
-    );
-    let pt = run("pt-BR");
-    assert!(
-        pt.contains(&format!("servidor {v}")) && pt.contains("protocolo"),
-        "{pt}"
-    );
+        let text = out(&o);
+        assert_eq!(
+            text.lines().filter(|l| *l == line).count(),
+            2,
+            "\\v and \\version print exactly `{line}` ({lang}): {text}"
+        );
+    }
 }
 
 // @id TEST-UI-cli-035 @fr OR-08 @type UI

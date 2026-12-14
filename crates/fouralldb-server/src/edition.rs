@@ -12,6 +12,9 @@ use crate::config::{Config, ConfigError};
 
 /// One edition of the server.
 pub trait Edition: Send + Sync {
+    /// Product edition, sent to clients in the handshake.
+    fn name(&self) -> &'static str;
+
     /// Applies the edition's own settings to the engine configuration.
     ///
     /// # Errors
@@ -40,6 +43,10 @@ pub trait Edition: Send + Sync {
 pub struct Community;
 
 impl Edition for Community {
+    fn name(&self) -> &'static str {
+        "Community"
+    }
+
     fn engine_config(&self, cfg: &Config, _engine: &mut EngineConfig) -> Result<(), ConfigError> {
         match cfg.binaries.get("store") {
             Some(s) if !s.eq_ignore_ascii_case("internal") => Err(ConfigError {

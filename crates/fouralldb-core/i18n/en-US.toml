@@ -263,7 +263,7 @@
 "cli.format_text" = "Output format: text."
 "cli.history_failed" = "Could not use the history file: {detail}"
 "cli.conninfo" = "Connected to {address} as {user} (role {role}), server {server}."
-"cli.version" = "4alldb {client} (server {server}, protocol {protocol})."
+"cli.version" = "4allDB {server} - {edition}"
 "cli.timing_on" = "Timing is on."
 "cli.timing_off" = "Timing is off."
 "cli.pager_on" = "Pager is on."

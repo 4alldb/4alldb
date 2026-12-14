@@ -533,13 +533,10 @@ fn shell(
                             lang,
                             "cli.version",
                             &[
-                                ("client", env!("CARGO_PKG_VERSION").into()),
                                 ("server", server.clone()),
                                 (
-                                    "protocol",
-                                    c.server["protocol"]
-                                        .as_u64()
-                                        .map_or_else(|| "?".to_owned(), |p| p.to_string())
+                                    "edition",
+                                    c.server["edition"].as_str().unwrap_or("?").into()
                                 ),
                             ]
                         )

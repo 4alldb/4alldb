@@ -829,7 +829,7 @@ The shell reads multi-line input until `;` and treats an empty line on a complet
 | `\timing` | show or hide the elapsed time of each response |
 | `\pager` | turn the pager on or off |
 | `\conninfo` | server, port, user, TLS state |
-| `\v`, `\version` | client version, server version and protocol version |
+| `\v`, `\version` | server version and edition |
 
 Ctrl-C clears the statement being typed and keeps the session open. While a statement runs, Ctrl-C **cancels** it (also in `-c` and `--file` mode): a running `FIND` or `CYPHER` is answered at once with `SRV-CANCELLED` and the connection stays usable; any other statement is asked to stop at its next check and answers with its real outcome (it may already have committed). A second Ctrl-C leaves the client immediately.
 

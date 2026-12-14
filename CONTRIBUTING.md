@@ -4,7 +4,7 @@ Read the [Code of Conduct](CODE_OF_CONDUCT.md) first. Report vulnerabilities as 
 
 ## Contributor License Agreement
 
-4alldb is [dual licensed](LICENSING.md), so every external contribution needs a signed CLA before merge. **The CLA is not published yet**: until it is, issues and discussion are welcome, but external pull requests cannot be merged.
+4alldb is [dual licensed](LICENSING.md), so every external contribution needs the [Contributor License Agreement](CLA.md) signed before merge. You sign once, with a comment in your first pull request ([how](CLA.md#how-to-sign)).
 
 ## Issues
 

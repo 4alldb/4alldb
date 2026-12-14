@@ -1,0 +1,78 @@
+-- Relacionamento entre collections pelo grafo único do 4alldb.
+-- Uso:  4alldb --user admin --file docs/examples/colecoes-relacionadas.4ql
+-- Dados fictícios (sem pessoas reais). Rode num banco de teste: o script cria e apaga dados.
+
+-- 1. Duas collections
+CREATE COLLECTION IF NOT EXISTS books;
+CREATE COLLECTION IF NOT EXISTS films;
+
+-- 2. Livros. O nó-âncora ganha rótulo e título para poder ser encontrado por outros registros.
+INSERT INTO books
+  DOC {"title": "Dune", "year": 1965}
+  NOTE "Ficção científica sobre política, religião e ecologia em um planeta deserto."
+  GRAPH $$
+    SET self:Book, self.title = 'Dune'
+    MERGE (a:Author {name: 'Frank Herbert'})
+    CREATE (self)-[:WRITTEN_BY]->(a)
+  $$;
+
+INSERT INTO books
+  DOC {"title": "Children of Dune", "year": 1976}
+  NOTE "Continuação da saga: os filhos de Paul enfrentam o destino de Arrakis."
+  GRAPH $$
+    SET self:Book, self.title = 'Children of Dune'
+    MERGE (a:Author {name: 'Frank Herbert'})
+    CREATE (self)-[:WRITTEN_BY]->(a)
+  $$;
+
+-- 3. Filmes, ligados aos livros de OUTRA collection (a aresta pertence ao filme)
+INSERT INTO films
+  DOC {"title": "Dune", "year": 1984}
+  NOTE "Adaptação cinematográfica da disputa pelo planeta deserto e pela especiaria."
+  GRAPH $$
+    SET self:Film, self.title = 'Dune (1984)'
+    MATCH (b:Book {title: 'Dune'})
+    CREATE (self)-[:BASED_ON]->(b)
+  $$;
+
+INSERT INTO films
+  DOC {"title": "Blade Runner", "year": 1982}
+  NOTE "Um caçador de androides numa cidade chuvosa. Sem relação com os livros acima."
+  GRAPH $$ SET self:Film, self.title = 'Blade Runner' $$;
+
+-- 4. Consultas
+-- 4a. Pares filme -> livro (Cypher puro, atravessa as duas collections)
+CYPHER $$MATCH (f:Film)-[:BASED_ON]->(b:Book) RETURN f.title, b.title$$;
+
+-- 4b. Filmes baseados em um livro específico
+FIND IN films
+  WHERE GRAPH MATCH (self)-[:BASED_ON]->(:Book {title: 'Dune'})
+  RETURN DOC.title, DOC.year;
+
+-- 4c. Dois saltos: filmes cujo livro foi escrito por um autor (autor é nó compartilhado)
+FIND IN films
+  WHERE GRAPH MATCH (self)-[:BASED_ON]->(:Book)-[:WRITTEN_BY]->(:Author {name: 'Frank Herbert'})
+  RETURN DOC.title;
+
+-- 4d. Sentido inverso: livros que têm filme
+FIND IN books
+  WHERE GRAPH MATCH (self)<-[:BASED_ON]-(:Film)
+  RETURN DOC.title;
+
+-- 4e. Busca semântica nas notas das duas collections ao mesmo tempo
+FIND IN books, films
+  WHERE NOTE NEAR "planeta deserto" MIN SCORE 0.3
+  RETURN DOC.title, SCORE
+  ORDER BY SCORE DESC LIMIT 5;
+
+-- 4f. O mesmo, restrito ao que tem ligação com o autor (grafo + vetor + documento)
+FIND IN *
+  WHERE NOTE NEAR "planeta deserto" MIN SCORE 0.3
+    AND GRAPH MATCH (self)-[*1..2]->(:Author {name: 'Frank Herbert'})
+  RETURN DOC.title, SCORE
+  ORDER BY SCORE DESC;
+
+-- 5. Inspecionar o grafo
+FIND NODES WHERE p.name = 'Frank Herbert' RETURN labels, owner;
+FIND RELATIONSHIPS WHERE type = 'BASED_ON';
+DESCRIBE films;

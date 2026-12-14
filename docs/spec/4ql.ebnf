@@ -1,0 +1,104 @@
+(* 4QL grammar — version 1 (2026-12-09). ISO 14977 style.
+   Keywords are case-insensitive (FR-42). Whitespace and comments (-- to end of line) are ignored between tokens. *)
+
+script          = statement , { ";" , statement } , [ ";" ] ;
+statement       = [ "EXPLAIN" ] , core_statement , [ options ] ;
+options         = { verbosity_opt | language_opt | format_opt } ;
+verbosity_opt   = "VERBOSITY" , ( "quiet" | "brief" | "full" | "debug" ) ;
+language_opt    = "LANGUAGE" , string ;
+format_opt      = "FORMAT" , ( "text" | "json" ) ;
+
+core_statement  = create_collection | alter_collection | drop_collection | show_collections | describe
+                | create_index | rebuild_index | drop_index | show_indexes
+                | insert | find | get | update | delete | fetch_binary | cypher | graph_write
+                | alter_user
+                | create_token | revoke_token | show_tokens
+                | set_session | help | stats | reindex | compact | backup ;
+
+(* Collections and indexes *)
+create_collection = "CREATE" , "COLLECTION" , [ "IF" , "NOT" , "EXISTS" ] , ident , [ compression ] ;
+alter_collection  = "ALTER" , "COLLECTION" , ident , "SET" , compression ;
+drop_collection   = "DROP" , "COLLECTION" , [ "IF" , "EXISTS" ] , ident ;
+show_collections  = "SHOW" , "COLLECTIONS" ;
+describe          = "DESCRIBE" , ident ;
+create_index      = "CREATE" , [ "UNIQUE" ] , "INDEX" , [ ident ] , "ON" , ident , "(" , doc_path , ")" ;
+rebuild_index     = "REBUILD" , "INDEX" , ident , "ON" , ident ;
+drop_index        = "DROP" , "INDEX" , ident , "ON" , ident ;
+show_indexes      = "SHOW" , "INDEXES" , "ON" , ident ;
+compression       = "COMPRESSION" , ( "none" | "fast" | "balanced" | "high" | "ultra" ) ;
+
+(* Records *)
+insert          = "INSERT" , "INTO" , ident , record_parts , { "," , record_parts } ;
+record_parts    = "DOC" , json_or_param , "NOTE" , text_or_param , "GRAPH" , text_or_param ,
+                  [ "BINARY" , "STREAM" , text_or_param , [ compression ] ] ;
+find            = "FIND" , ( find_in | kind ) , [ "WHERE" , condition ] , [ return_clause ] ,
+                  [ "ORDER" , "BY" , order_item , { "," , order_item } ] , [ "SKIP" , int_or_param ] , [ "LIMIT" , int_or_param ] ;
+find_in         = "IN" , scope ;
+scope           = "*" | ident_list | pattern ;                  (* FR-66 multi-collection scope *)
+ident_list      = ident , { "," , ident } ;
+pattern         = string | param ;                              (* quoted; '*' wildcard *)
+kind            = "COLLECTIONS" | "BINARIES" | "INDEXES" | "NODES" | "RELATIONSHIPS" | "PASSAGES" | "CHUNKS" ;   (* contextual, not reserved (FR-74) *)
+get             = "GET" , "FROM" , ident , "ID" , text_or_param , [ return_clause ] ;
+update          = "UPDATE" , scope , [ "IF" , "VERSION" , int_or_param ] , update_action , { "," , update_action } , [ "EXPECT" , int_or_param ] , [ "MAX" , int_or_param ] ;
+delete          = "DELETE" , "FROM" , scope , target , [ "EXPECT" , int_or_param ] , [ "MAX" , int_or_param ] ;
+graph_write     = "GRAPH" , "WRITE" , text_or_param , [ "EXPECT" , int_or_param ] , [ "MAX" , int_or_param ] , [ "FORCE" ] ;   (* FR-72 *)
+fetch_binary    = "FETCH" , "BINARY" , "FROM" , ident , "ID" , text_or_param ,
+                  [ "RANGE" , int_or_param , ".." , int_or_param ] , [ "TO" , text_or_param ] ;
+cypher          = "CYPHER" , text_or_param ;
+
+target          = ( "ID" , text_or_param ) | ( "WHERE" , condition ) | "ALL" ;
+update_action   = ( "SET" , doc_path_ref , "=" , value )
+                | ( "UNSET" , doc_path_ref )
+                | ( "REPLACE" , "DOC" , json_or_param )
+                | ( "NOTE" , text_or_param )
+                | ( "GRAPH" , text_or_param )
+                | ( "BINARY" , "STREAM" , text_or_param , [ compression ] )
+                | ( "REMOVE" , "BINARY" ) ;
+
+return_clause   = "RETURN" , projection , { "," , projection } ;
+projection      = doc_path_ref | "DOC" | "NOTE" | "GRAPH" | "SCORE" | "ID" | "COLLECTION" | "OWNER" | ( "BINARY" , [ "." , ident ] ) ;
+order_item      = ( doc_path_ref | "SCORE" | "ID" | "COLLECTION" ) , [ "ASC" | "DESC" ] ;
+
+(* Conditions: precedence NOT > AND > OR *)
+condition       = or_cond ;
+or_cond         = and_cond , { "OR" , and_cond } ;
+and_cond        = not_cond , { "AND" , not_cond } ;
+not_cond        = [ "NOT" ] , atom_cond ;
+atom_cond       = "(" , condition , ")" | doc_cond | note_cond | graph_cond | "ID" , "=" , text_or_param ;
+doc_cond        = doc_path_ref , ( comparator , value
+                                 | "IN" , "[" , value , { "," , value } , "]"
+                                 | "CONTAINS" , value
+                                 | "EXISTS" ) ;
+note_cond       = "NOTE" , "NEAR" , text_or_param , [ "USING" , ( "HYBRID" | "VECTOR" | "LEXICAL" ) ] , [ "MIN" , "SCORE" , number_or_param ] , [ "TOP" , int_or_param ] ;
+graph_cond      = "GRAPH" , "MATCH" , cypher_pattern ;        (* pattern must reference self *)
+comparator      = "=" | "!=" | "<" | "<=" | ">" | ">=" ;
+
+(* Users and tokens *)
+alter_user      = "ALTER" , "USER" , ident , "SET" , "PASSWORD" , text_or_param ;
+create_token    = "CREATE" , "TOKEN" , "FOR" , ident , [ "EXPIRES" , text_or_param ] ;
+revoke_token    = "REVOKE" , "TOKEN" , text_or_param ;
+show_tokens     = "SHOW" , "TOKENS" , [ "FOR" , ident ] ;
+
+(* Session, help, administration *)
+set_session     = "SET" , ( verbosity_opt | language_opt | format_opt ) ;
+help            = "HELP" , [ ident ] ;
+stats           = "STATS" ;
+reindex         = "REINDEX" , [ ident ] ;
+compact         = "COMPACT" ;
+backup          = "BACKUP" , "TO" , text_or_param ;
+
+(* Lexical *)
+doc_path_ref    = ( "DOC" | "META" ) , "." , doc_path ;   (* META.x ≡ DOC._x (FR-75) *)
+doc_path        = ident , { "." , ident } ;
+value           = json_value | param ;
+json_or_param   = json_object | param ;
+text_or_param   = string | dollar_text | param ;
+int_or_param    = integer | param ;
+number_or_param = number | param ;
+param           = "$" , ident ;
+dollar_text     = "$$" , { any_char_except_$$ } , "$$" ;
+string          = '"' , { char | escape } , '"' | "'" , { char | "''" } , "'" ;
+ident           = ( letter | "_" ) , { letter | digit | "_" } ;  (* max 64 chars *)
+json_value      = (* RFC 8259 value *) ;
+json_object     = (* RFC 8259 object *) ;
+cypher_pattern  = (* openCypher pattern: node { rel node }, see docs/spec/cypher-subset.md *) ;

@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! EXPORT / IMPORT (FR-90, FR-91; ADR-0022): a portable bundle re-inserted with IDs the database
+//! generates, `_origin` pointing back to the old ID, graph links and binaries rebuilt.
+#![allow(
+    missing_docs,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a failed unwrap/expect is the test failure"
+)]
+
+mod common;
+use common::MemIo;
+use fouralldb_core::engine::{DbError, Engine, EngineConfig, Outcome, Params, Session};
+use serde_json::{Value, json};
+
+struct Cat {
+    _dir: tempfile::TempDir,
+    engine: Engine,
+    s: Session,
+    io: MemIo,
+}
+
+impl Cat {
+    fn new() -> Cat {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(
+            dir.path(),
+            EngineConfig {
+                workers: 2,
+                ..EngineConfig::default()
+            },
+        )
+        .unwrap();
+        Cat {
+            _dir: dir,
+            engine,
+            s: Session::admin(),
+            io: MemIo::default(),
+        }
+    }
+    fn try_run(&mut self, q: &str) -> Result<Outcome, DbError> {
+        let stmt = fouralldb_core::fql::parse(q).unwrap_or_else(|e| panic!("{q}: {e:?}"));
+        self.engine
+            .execute(&stmt, &mut self.s, &Params::new(), Some(&mut self.io))
+    }
+    fn run(&mut self, q: &str) -> Outcome {
+        self.try_run(q).unwrap_or_else(|e| panic!("{q}\n{e:?}"))
+    }
+    fn code(&mut self, q: &str) -> String {
+        match self.try_run(q) {
+            Ok(o) => panic!("expected an error for {q}, got {o:?}"),
+            Err(e) => e.code,
+        }
+    }
+    fn col(&mut self, q: &str, c: &str) -> Vec<Value> {
+        self.run(q).rows.iter().map(|r| r[c].clone()).collect()
+    }
+    fn one(&mut self, q: &str) -> Value {
+        self.run(q).rows[0].values().next().cloned().unwrap()
+    }
+}
+
+fn noise(n: usize) -> Vec<u8> {
+    let mut x = 7u64;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+/// books (index, fast compression, a binary, owned and shared nodes), films linking to a book,
+/// a free tag node created by GRAPH WRITE and linked by a record.
+fn seed(c: &mut Cat) -> (String, String) {
+    c.io.files.insert("cover.bin".into(), noise(300_000));
+    c.run("CREATE COLLECTION books COMPRESSION fast");
+    c.run("CREATE INDEX by_year ON books (year)");
+    c.run("CREATE COLLECTION films");
+    c.run("GRAPH WRITE $$ CREATE (t:Tag {name: 'classic'}) $$ EXPECT 1");
+    let dune = c.run(
+        r#"INSERT INTO books DOC {"title":"Dune","year":1965,"tags":["sf"]} NOTE "Politics on a desert planet." GRAPH $$
+            SET self:Book, self.title = 'Dune'
+            MERGE (a:Author {name: 'Frank Herbert'})
+            CREATE (self)-[:BY]->(a), (self)-[:HAS {n: 1}]->(:Chapter {title: 'Book I'})
+            WITH self MATCH (t:Tag {name: 'classic'}) CREATE (self)-[:TAGGED]->(t) $$
+           BINARY STREAM 'cover.bin'"#,
+    ).ids[0]
+        .clone();
+    c.run(r#"INSERT INTO books DOC {"title":"Emma","year":1815} NOTE "A novel about matchmaking." GRAPH $$ SET self:Book, self.title = 'Emma' $$"#);
+    let film = c.run(
+        r#"INSERT INTO films DOC {"title":"Dune (1984)"} NOTE "Film adaptation." GRAPH $$ SET self:Film MATCH (b:Book {title:'Dune'}) CREATE (self)-[:BASED_ON]->(b) $$"#,
+    ).ids[0]
+        .clone();
+    (dune, film)
+}
+
+fn bundle() -> (tempfile::TempDir, String) {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("export").display().to_string();
+    (d, p)
+}
+
+// @id TEST-INT-exp-100 @fr FR-90 @fr FR-91 @type INTEGRATION
+// Why: the bundle must rebuild documents, notes, graph links (owned, shared, free, between
+// records), indexes, compression and binaries, with new IDs and `_origin` pointing back.
+#[test]
+fn export_then_import_rebuilds_every_part_with_new_ids_and_origin() {
+    let mut c = Cat::new();
+    let (dune, film) = seed(&mut c);
+    let (_keep, dir) = bundle();
+    let e = c.run(&format!("EXPORT TO '{dir}'"));
+    assert_eq!(e.counts["records"], 3);
+    assert_eq!(e.counts["binaries"], 1);
+    for f in [
+        "manifest.json",
+        "collections.jsonl",
+        "graph.jsonl",
+        "README.txt",
+    ] {
+        assert!(std::path::Path::new(&dir).join(f).is_file(), "{f}");
+    }
+    let mut d = Cat::new();
+    let i = d.run(&format!("IMPORT FROM '{dir}'"));
+    assert_eq!(i.counts["imported"], 3);
+    assert!(i.warnings.is_empty(), "{:?}", i.warnings);
+
+    assert_eq!(
+        d.col(
+            "FIND IN books RETURN DOC.title, DOC.year ORDER BY DOC.title",
+            "DOC.year"
+        ),
+        [json!(1965), json!(1815)]
+    );
+    let new_dune = d.col("FIND IN books WHERE DOC.title = 'Dune' RETURN ID", "ID")[0].clone();
+    assert_ne!(new_dune, json!(dune), "IDs are generated by the database");
+    assert_eq!(
+        d.col(
+            &format!("FIND IN books WHERE META.origin.id = '{dune}' RETURN DOC.title"),
+            "DOC.title"
+        ),
+        [json!("Dune")]
+    );
+    assert_eq!(
+        d.col(
+            &format!("FIND IN films WHERE META.origin.id = '{film}' RETURN DOC.title"),
+            "DOC.title"
+        ),
+        [json!("Dune (1984)")]
+    );
+    assert_eq!(
+        d.one("CYPHER $$ MATCH (f:Film)-[:BASED_ON]->(b:Book) RETURN b.title $$"),
+        json!("Dune")
+    );
+    assert_eq!(
+        d.one("CYPHER $$ MATCH (:Book {title:'Dune'})-[:BY]->(a:Author) RETURN a.name $$"),
+        json!("Frank Herbert")
+    );
+    assert_eq!(
+        d.one("CYPHER $$ MATCH (:Book)-[h:HAS]->(ch:Chapter) RETURN h.n $$"),
+        json!(1)
+    );
+    assert_eq!(
+        d.one("CYPHER $$ MATCH (:Book)-[:TAGGED]->(t:Tag) RETURN t.name $$"),
+        json!("classic")
+    );
+    assert_eq!(
+        d.col("FIND NODES WHERE p.name = 'classic' RETURN owner", "owner"),
+        [json!("00000000-0000-0000-0000-000000000000")],
+        "the free node stays free"
+    );
+    assert_eq!(
+        d.one("CYPHER $$ MATCH (a:Author) RETURN count(a) $$"),
+        json!(1)
+    );
+    let idx = d.run("SHOW INDEXES ON books");
+    assert!(
+        idx.rows.iter().any(|r| r["name"] == json!("by_year")),
+        "{:?}",
+        idx.rows
+    );
+    let colls = d.run("SHOW COLLECTIONS");
+    assert!(
+        colls
+            .rows
+            .iter()
+            .any(|r| r["name"] == json!("books") && r["compression"] == json!("fast"))
+    );
+    // The original file name (not the bundle's hash file) names the binary and drives detection.
+    assert_eq!(
+        d.col(
+            "FIND IN books WHERE DOC.title = 'Dune' RETURN META.binary.name",
+            "DOC._binary.name"
+        ),
+        [json!("cover.bin")]
+    );
+    d.run(&format!(
+        "FETCH BINARY FROM books ID '{}'",
+        new_dune.as_str().unwrap()
+    ));
+    assert_eq!(*d.io.downloaded.lock().unwrap(), noise(300_000));
+    let near = d.col(
+        "FIND IN books WHERE NOTE NEAR 'desert planet politics' RETURN DOC.title LIMIT 1",
+        "DOC.title",
+    );
+    assert_eq!(near, [json!("Dune")]);
+    let map =
+        std::fs::read_to_string(std::path::Path::new(&dir).join("id_map-default.jsonl")).unwrap();
+    assert!(
+        map.lines()
+            .any(|l| l.contains(&dune) && l.contains(new_dune.as_str().unwrap()))
+    );
+}
+
+// @id TEST-INT-exp-101 @fr FR-91 @type INTEGRATION
+// Why: running IMPORT again (after a crash or by mistake) must not duplicate anything.
+#[test]
+fn importing_the_same_bundle_twice_adds_nothing_the_second_time() {
+    let mut c = Cat::new();
+    seed(&mut c);
+    let (_keep, dir) = bundle();
+    c.run(&format!("EXPORT TO '{dir}'"));
+    let mut d = Cat::new();
+    d.run(&format!("IMPORT FROM '{dir}'"));
+    let before = d.run("STATS").counts;
+    let again = d.run(&format!("IMPORT FROM '{dir}'"));
+    assert_eq!(again.counts["imported"], 0);
+    assert_eq!(again.counts["skipped"], 3);
+    let after = d.run("STATS").counts;
+    for k in [
+        "records",
+        "nodes",
+        "relationships",
+        "free_nodes",
+        "chunks",
+        "binaries",
+    ] {
+        assert_eq!(before[k], after[k], "{k}");
+    }
+}
+
+// @id TEST-INT-exp-102 @fr FR-91 @fr FR-03 @type INTEGRATION
+#[test]
+fn a_tampered_bundle_is_refused_before_anything_is_written() {
+    let mut c = Cat::new();
+    seed(&mut c);
+    let (_keep, dir) = bundle();
+    c.run(&format!("EXPORT TO '{dir}'"));
+    let f = std::path::Path::new(&dir)
+        .join("records")
+        .join("books.jsonl");
+    let mut text = std::fs::read_to_string(&f).unwrap();
+    text = text.replace("Emma", "Emmx");
+    std::fs::write(&f, text).unwrap();
+    let mut d = Cat::new();
+    assert_eq!(d.code(&format!("IMPORT FROM '{dir}'")), "IMP-CHECKSUM");
+    assert_eq!(d.run("SHOW COLLECTIONS").rows.len(), 0);
+    assert_eq!(d.code("IMPORT FROM '/nonexistent/bundle'"), "IMP-MANIFEST");
+    assert_eq!(d.code(&format!("EXPORT TO '{dir}'")), "EXP-TARGET");
+}
+
+// @id TEST-INT-exp-103 @fr FR-91 @type INTEGRATION
+// Why: DRY RUN shows what would happen and changes nothing; RENAME maps collection names
+// while the links between records keep pointing to the right records.
+#[test]
+fn dry_run_changes_nothing_and_rename_keeps_links() {
+    let mut c = Cat::new();
+    seed(&mut c);
+    let (_keep, dir) = bundle();
+    c.run(&format!("EXPORT books, films TO '{dir}'"));
+    let mut d = Cat::new();
+    let dry = d.run(&format!("IMPORT FROM '{dir}' DRY RUN"));
+    assert_eq!(dry.counts["records"], 3);
+    assert_eq!(dry.counts["imported"], 0);
+    assert_eq!(d.run("SHOW COLLECTIONS").rows.len(), 0);
+    d.run(&format!(
+        "IMPORT FROM '{dir}' RENAME COLLECTION books TO livros"
+    ));
+    assert_eq!(
+        d.col(
+            "FIND IN livros RETURN DOC.title ORDER BY DOC.title",
+            "DOC.title"
+        ),
+        [json!("Dune"), json!("Emma")]
+    );
+    assert_eq!(d.code("FIND IN books"), "4QL-COLL-NOT-FOUND");
+    assert_eq!(
+        d.one("CYPHER $$ MATCH (f:Film)-[:BASED_ON]->(b:Record) RETURN b.collection $$"),
+        json!("livros")
+    );
+}
+
+// @id TEST-INT-exp-104 @fr FR-90 @type INTEGRATION
+// Why: EXPORT ... WHERE exports only the matching records (a subset to copy, split or hand
+// over); links to records left out are dropped and counted, so the bundle imports cleanly.
+#[test]
+fn export_where_exports_a_subset_and_drops_links_to_records_left_out() {
+    let mut c = Cat::new();
+    seed(&mut c);
+    let (_keep, dir) = bundle();
+    let e = c.run(&format!(
+        "EXPORT books, films WHERE DOC.title = 'Dune (1984)' TO '{dir}'"
+    ));
+    assert_eq!(e.counts["records"], 1);
+    assert_eq!(e.counts["links_dropped"], 1);
+    assert!(
+        e.warnings.iter().any(|w| w.code == "EXP-LINKS-DROPPED"),
+        "{:?}",
+        e.warnings
+    );
+    let mut d = Cat::new();
+    let i = d.run(&format!("IMPORT FROM '{dir}'"));
+    assert_eq!(i.counts["imported"], 1);
+    assert_eq!(
+        d.col("FIND IN films RETURN DOC.title", "DOC.title"),
+        [json!("Dune (1984)")]
+    );
+    assert_eq!(d.run("FIND IN books").rows.len(), 0);
+    // A condition that matches nothing is an empty bundle, not an error.
+    let (_k2, dir2) = bundle();
+    let e = d.run(&format!("EXPORT books WHERE DOC.year > 3000 TO '{dir2}'"));
+    assert_eq!(e.counts["records"], 0);
+}
+
+// @id TEST-INT-exp-120 @fr FR-90 @fr FR-28 @type INTEGRATION
+// Why: a binary stored at its own level must come back at that level, not the collection default.
+#[test]
+fn a_binary_keeps_its_compression_level_through_export_and_import() {
+    let mut c = Cat::new();
+    c.io.files.insert("notes.txt".into(), vec![b'a'; 100_000]);
+    c.run("CREATE COLLECTION f");
+    c.run("INSERT INTO f DOC {} NOTE 'n' GRAPH $$SET self:F$$ BINARY STREAM 'notes.txt' COMPRESSION high");
+    let (_keep, dir) = bundle();
+    c.run(&format!("EXPORT TO '{dir}'"));
+    let mut d = Cat::new();
+    d.run(&format!("IMPORT FROM '{dir}'"));
+    assert_eq!(d.one("FIND IN f RETURN BINARY.compression"), json!("high"));
+}
+
+// @id TEST-INT-exp-121 @fr FR-90 @type INTEGRATION
+// Why: choosing collections is a subset too: a link to a record left out must not travel, or
+// the bundle cannot be imported.
+#[test]
+fn export_of_some_collections_drops_links_to_the_others_and_imports() {
+    let mut c = Cat::new();
+    seed(&mut c);
+    // A free relationship to a book, which the selection leaves out.
+    let book = c.run("FIND IN books").ids[0].clone();
+    c.run(&format!(
+        "GRAPH WRITE $$CREATE (t:Tag) WITH t MATCH (b:Record {{_id: '{book}'}}) CREATE (t)-[:ABOUT]->(b)$$ EXPECT 2"
+    ));
+    let (_keep, dir) = bundle();
+    let e = c.run(&format!("EXPORT films TO '{dir}'"));
+    assert!(e.counts["links_dropped"] > 0, "{:?}", e.counts);
+    let mut d = Cat::new();
+    let i = d.run(&format!("IMPORT FROM '{dir}'"));
+    assert_eq!(i.counts["imported"], e.counts["records"]);
+}

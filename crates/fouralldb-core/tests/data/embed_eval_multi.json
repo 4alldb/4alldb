@@ -1,0 +1,678 @@
+{
+"notes": [
+[
+"t00-en",
+"Gardening tips for growing tomatoes in a sunny backyard with regular watering"
+],
+[
+"t00-pt",
+"Dicas de jardinagem para cultivar tomates em um quintal ensolarado com rega regular"
+],
+[
+"t01-en",
+"The football team won the championship after a penalty shootout in the final"
+],
+[
+"t01-pt",
+"O time de futebol venceu o campeonato após uma disputa de pênaltis na final"
+],
+[
+"t02-en",
+"Recipe for chocolate cake with butter, sugar, eggs and cocoa baked in the oven"
+],
+[
+"t02-pt",
+"Receita de bolo de chocolate com manteiga, açúcar, ovos e cacau assado no forno"
+],
+[
+"t03-en",
+"The central bank raised interest rates to fight inflation and slow the economy"
+],
+[
+"t03-pt",
+"O banco central aumentou a taxa de juros para combater a inflação e desacelerar a economia"
+],
+[
+"t04-en",
+"Symptoms of the flu include fever, cough, sore throat and muscle pain"
+],
+[
+"t04-pt",
+"Os sintomas da gripe incluem febre, tosse, dor de garganta e dores musculares"
+],
+[
+"t05-en",
+"The new smartphone has a faster processor, a better camera and longer battery life"
+],
+[
+"t05-pt",
+"O novo celular tem um processador mais rápido, uma câmera melhor e bateria mais duradoura"
+],
+[
+"t06-en",
+"Rainforest ecosystems shelter thousands of species of birds, insects and mammals"
+],
+[
+"t06-pt",
+"Os ecossistemas de floresta tropical abrigam milhares de espécies de aves, insetos e mamíferos"
+],
+[
+"t07-en",
+"The museum opened an exhibition of renaissance paintings and marble sculptures"
+],
+[
+"t07-pt",
+"O museu abriu uma exposição de pinturas renascentistas e esculturas de mármore"
+],
+[
+"t08-en",
+"How to learn a foreign language: practice speaking daily and read simple books"
+],
+[
+"t08-pt",
+"Como aprender um idioma estrangeiro: pratique a fala diariamente e leia livros simples"
+],
+[
+"t09-en",
+"The train to the airport leaves every twenty minutes from the central station"
+],
+[
+"t09-pt",
+"O trem para o aeroporto sai a cada vinte minutos da estação central"
+],
+[
+"t10-en",
+"Solar panels convert sunlight into electricity and reduce the energy bill"
+],
+[
+"t10-pt",
+"Painéis solares convertem a luz do sol em eletricidade e reduzem a conta de energia"
+],
+[
+"t11-en",
+"The court ruled that the contract was void because the signature was forged"
+],
+[
+"t11-pt",
+"O tribunal decidiu que o contrato era nulo porque a assinatura foi falsificada"
+],
+[
+"t12-en",
+"Regular exercise and a balanced diet lower the risk of heart disease"
+],
+[
+"t12-pt",
+"Exercício regular e uma dieta equilibrada reduzem o risco de doenças do coração"
+],
+[
+"t13-en",
+"The orchestra played a symphony by a famous composer in the concert hall"
+],
+[
+"t13-pt",
+"A orquestra tocou uma sinfonia de um compositor famoso na sala de concertos"
+],
+[
+"t14-en",
+"Students must submit the final essay before the end of the semester"
+],
+[
+"t14-pt",
+"Os alunos devem entregar o trabalho final antes do fim do semestre"
+],
+[
+"t15-en",
+"The volcano erupted and covered nearby villages with ash and lava"
+],
+[
+"t15-pt",
+"O vulcão entrou em erupção e cobriu as aldeias próximas com cinzas e lava"
+],
+[
+"t16-en",
+"Install the software update and restart the computer to fix the security bug"
+],
+[
+"t16-pt",
+"Instale a atualização do software e reinicie o computador para corrigir a falha de segurança"
+],
+[
+"t17-en",
+"The bakery sells fresh bread, croissants and coffee every morning"
+],
+[
+"t17-pt",
+"A padaria vende pão fresco, croissants e café todas as manhãs"
+],
+[
+"t18-en",
+"Astronomers discovered a distant planet orbiting a star in another galaxy"
+],
+[
+"t18-pt",
+"Astrônomos descobriram um planeta distante orbitando uma estrela em outra galáxia"
+],
+[
+"t19-en",
+"The city plans new bike lanes to reduce traffic and air pollution"
+],
+[
+"t19-pt",
+"A cidade planeja novas ciclovias para reduzir o trânsito e a poluição do ar"
+],
+[
+"t20-en",
+"The patient received antibiotics to treat a bacterial infection in the lungs"
+],
+[
+"t20-pt",
+"O paciente recebeu antibióticos para tratar uma infecção bacteriana nos pulmões"
+],
+[
+"t21-en",
+"The author published a novel about a family during a long war"
+],
+[
+"t21-pt",
+"O autor publicou um romance sobre uma família durante uma longa guerra"
+],
+[
+"t22-en",
+"Farmers harvest wheat in summer and store the grain in large silos"
+],
+[
+"t22-pt",
+"Os agricultores colhem trigo no verão e armazenam os grãos em grandes silos"
+],
+[
+"t23-en",
+"The hotel offers rooms with an ocean view, a pool and free breakfast"
+],
+[
+"t23-pt",
+"O hotel oferece quartos com vista para o mar, piscina e café da manhã grátis"
+]
+],
+"queries": [
+{
+"q": "how do I grow tomatoes outdoors",
+"want": "t00-en",
+"kind": "en-en"
+},
+{
+"q": "como cultivar tomates ao ar livre",
+"want": "t00-pt",
+"kind": "pt-pt"
+},
+{
+"q": "how do I grow tomatoes outdoors",
+"want": "t00-pt",
+"kind": "en-pt"
+},
+{
+"q": "como cultivar tomates ao ar livre",
+"want": "t00-en",
+"kind": "pt-en"
+},
+{
+"q": "who won the soccer title on penalties",
+"want": "t01-en",
+"kind": "en-en"
+},
+{
+"q": "quem ganhou o título do futebol nos pênaltis",
+"want": "t01-pt",
+"kind": "pt-pt"
+},
+{
+"q": "who won the soccer title on penalties",
+"want": "t01-pt",
+"kind": "en-pt"
+},
+{
+"q": "quem ganhou o título do futebol nos pênaltis",
+"want": "t01-en",
+"kind": "pt-en"
+},
+{
+"q": "how to bake a chocolate cake",
+"want": "t02-en",
+"kind": "en-en"
+},
+{
+"q": "como assar um bolo de chocolate",
+"want": "t02-pt",
+"kind": "pt-pt"
+},
+{
+"q": "how to bake a chocolate cake",
+"want": "t02-pt",
+"kind": "en-pt"
+},
+{
+"q": "como assar um bolo de chocolate",
+"want": "t02-en",
+"kind": "pt-en"
+},
+{
+"q": "interest rates and inflation policy",
+"want": "t03-en",
+"kind": "en-en"
+},
+{
+"q": "política de juros e inflação",
+"want": "t03-pt",
+"kind": "pt-pt"
+},
+{
+"q": "interest rates and inflation policy",
+"want": "t03-pt",
+"kind": "en-pt"
+},
+{
+"q": "política de juros e inflação",
+"want": "t03-en",
+"kind": "pt-en"
+},
+{
+"q": "what are the signs of influenza",
+"want": "t04-en",
+"kind": "en-en"
+},
+{
+"q": "quais são os sinais da gripe",
+"want": "t04-pt",
+"kind": "pt-pt"
+},
+{
+"q": "what are the signs of influenza",
+"want": "t04-pt",
+"kind": "en-pt"
+},
+{
+"q": "quais são os sinais da gripe",
+"want": "t04-en",
+"kind": "pt-en"
+},
+{
+"q": "new phone with better camera and battery",
+"want": "t05-en",
+"kind": "en-en"
+},
+{
+"q": "celular novo com câmera e bateria melhores",
+"want": "t05-pt",
+"kind": "pt-pt"
+},
+{
+"q": "new phone with better camera and battery",
+"want": "t05-pt",
+"kind": "en-pt"
+},
+{
+"q": "celular novo com câmera e bateria melhores",
+"want": "t05-en",
+"kind": "pt-en"
+},
+{
+"q": "biodiversity in tropical forests",
+"want": "t06-en",
+"kind": "en-en"
+},
+{
+"q": "biodiversidade nas florestas tropicais",
+"want": "t06-pt",
+"kind": "pt-pt"
+},
+{
+"q": "biodiversity in tropical forests",
+"want": "t06-pt",
+"kind": "en-pt"
+},
+{
+"q": "biodiversidade nas florestas tropicais",
+"want": "t06-en",
+"kind": "pt-en"
+},
+{
+"q": "art exhibition of renaissance painting",
+"want": "t07-en",
+"kind": "en-en"
+},
+{
+"q": "exposição de arte com pintura renascentista",
+"want": "t07-pt",
+"kind": "pt-pt"
+},
+{
+"q": "art exhibition of renaissance painting",
+"want": "t07-pt",
+"kind": "en-pt"
+},
+{
+"q": "exposição de arte com pintura renascentista",
+"want": "t07-en",
+"kind": "pt-en"
+},
+{
+"q": "tips to learn a new language",
+"want": "t08-en",
+"kind": "en-en"
+},
+{
+"q": "dicas para aprender um novo idioma",
+"want": "t08-pt",
+"kind": "pt-pt"
+},
+{
+"q": "tips to learn a new language",
+"want": "t08-pt",
+"kind": "en-pt"
+},
+{
+"q": "dicas para aprender um novo idioma",
+"want": "t08-en",
+"kind": "pt-en"
+},
+{
+"q": "train schedule to the airport",
+"want": "t09-en",
+"kind": "en-en"
+},
+{
+"q": "horário do trem para o aeroporto",
+"want": "t09-pt",
+"kind": "pt-pt"
+},
+{
+"q": "train schedule to the airport",
+"want": "t09-pt",
+"kind": "en-pt"
+},
+{
+"q": "horário do trem para o aeroporto",
+"want": "t09-en",
+"kind": "pt-en"
+},
+{
+"q": "generating electricity from sunlight",
+"want": "t10-en",
+"kind": "en-en"
+},
+{
+"q": "gerar eletricidade a partir da luz solar",
+"want": "t10-pt",
+"kind": "pt-pt"
+},
+{
+"q": "generating electricity from sunlight",
+"want": "t10-pt",
+"kind": "en-pt"
+},
+{
+"q": "gerar eletricidade a partir da luz solar",
+"want": "t10-en",
+"kind": "pt-en"
+},
+{
+"q": "judge declares contract invalid forged signature",
+"want": "t11-en",
+"kind": "en-en"
+},
+{
+"q": "juiz declara contrato inválido assinatura falsificada",
+"want": "t11-pt",
+"kind": "pt-pt"
+},
+{
+"q": "judge declares contract invalid forged signature",
+"want": "t11-pt",
+"kind": "en-pt"
+},
+{
+"q": "juiz declara contrato inválido assinatura falsificada",
+"want": "t11-en",
+"kind": "pt-en"
+},
+{
+"q": "exercise and diet to prevent heart problems",
+"want": "t12-en",
+"kind": "en-en"
+},
+{
+"q": "exercício e dieta para prevenir problemas cardíacos",
+"want": "t12-pt",
+"kind": "pt-pt"
+},
+{
+"q": "exercise and diet to prevent heart problems",
+"want": "t12-pt",
+"kind": "en-pt"
+},
+{
+"q": "exercício e dieta para prevenir problemas cardíacos",
+"want": "t12-en",
+"kind": "pt-en"
+},
+{
+"q": "orchestra concert symphony",
+"want": "t13-en",
+"kind": "en-en"
+},
+{
+"q": "concerto de orquestra com sinfonia",
+"want": "t13-pt",
+"kind": "pt-pt"
+},
+{
+"q": "orchestra concert symphony",
+"want": "t13-pt",
+"kind": "en-pt"
+},
+{
+"q": "concerto de orquestra com sinfonia",
+"want": "t13-en",
+"kind": "pt-en"
+},
+{
+"q": "deadline for the final essay at university",
+"want": "t14-en",
+"kind": "en-en"
+},
+{
+"q": "prazo do trabalho final na universidade",
+"want": "t14-pt",
+"kind": "pt-pt"
+},
+{
+"q": "deadline for the final essay at university",
+"want": "t14-pt",
+"kind": "en-pt"
+},
+{
+"q": "prazo do trabalho final na universidade",
+"want": "t14-en",
+"kind": "pt-en"
+},
+{
+"q": "volcanic eruption ash village",
+"want": "t15-en",
+"kind": "en-en"
+},
+{
+"q": "erupção vulcânica cinzas aldeia",
+"want": "t15-pt",
+"kind": "pt-pt"
+},
+{
+"q": "volcanic eruption ash village",
+"want": "t15-pt",
+"kind": "en-pt"
+},
+{
+"q": "erupção vulcânica cinzas aldeia",
+"want": "t15-en",
+"kind": "pt-en"
+},
+{
+"q": "update software to fix security vulnerability",
+"want": "t16-en",
+"kind": "en-en"
+},
+{
+"q": "atualizar o programa para corrigir vulnerabilidade de segurança",
+"want": "t16-pt",
+"kind": "pt-pt"
+},
+{
+"q": "update software to fix security vulnerability",
+"want": "t16-pt",
+"kind": "en-pt"
+},
+{
+"q": "atualizar o programa para corrigir vulnerabilidade de segurança",
+"want": "t16-en",
+"kind": "pt-en"
+},
+{
+"q": "where to buy fresh bread and coffee",
+"want": "t17-en",
+"kind": "en-en"
+},
+{
+"q": "onde comprar pão fresco e café",
+"want": "t17-pt",
+"kind": "pt-pt"
+},
+{
+"q": "where to buy fresh bread and coffee",
+"want": "t17-pt",
+"kind": "en-pt"
+},
+{
+"q": "onde comprar pão fresco e café",
+"want": "t17-en",
+"kind": "pt-en"
+},
+{
+"q": "discovery of a far away planet around a star",
+"want": "t18-en",
+"kind": "en-en"
+},
+{
+"q": "descoberta de um planeta distante ao redor de uma estrela",
+"want": "t18-pt",
+"kind": "pt-pt"
+},
+{
+"q": "discovery of a far away planet around a star",
+"want": "t18-pt",
+"kind": "en-pt"
+},
+{
+"q": "descoberta de um planeta distante ao redor de uma estrela",
+"want": "t18-en",
+"kind": "pt-en"
+},
+{
+"q": "bike lanes against traffic and pollution",
+"want": "t19-en",
+"kind": "en-en"
+},
+{
+"q": "ciclovias contra trânsito e poluição",
+"want": "t19-pt",
+"kind": "pt-pt"
+},
+{
+"q": "bike lanes against traffic and pollution",
+"want": "t19-pt",
+"kind": "en-pt"
+},
+{
+"q": "ciclovias contra trânsito e poluição",
+"want": "t19-en",
+"kind": "pt-en"
+},
+{
+"q": "antibiotics for lung bacterial infection",
+"want": "t20-en",
+"kind": "en-en"
+},
+{
+"q": "antibióticos para infecção bacteriana no pulmão",
+"want": "t20-pt",
+"kind": "pt-pt"
+},
+{
+"q": "antibiotics for lung bacterial infection",
+"want": "t20-pt",
+"kind": "en-pt"
+},
+{
+"q": "antibióticos para infecção bacteriana no pulmão",
+"want": "t20-en",
+"kind": "pt-en"
+},
+{
+"q": "novel about a family in wartime",
+"want": "t21-en",
+"kind": "en-en"
+},
+{
+"q": "romance sobre uma família em tempo de guerra",
+"want": "t21-pt",
+"kind": "pt-pt"
+},
+{
+"q": "novel about a family in wartime",
+"want": "t21-pt",
+"kind": "en-pt"
+},
+{
+"q": "romance sobre uma família em tempo de guerra",
+"want": "t21-en",
+"kind": "pt-en"
+},
+{
+"q": "wheat harvest and grain storage",
+"want": "t22-en",
+"kind": "en-en"
+},
+{
+"q": "colheita de trigo e armazenamento de grãos",
+"want": "t22-pt",
+"kind": "pt-pt"
+},
+{
+"q": "wheat harvest and grain storage",
+"want": "t22-pt",
+"kind": "en-pt"
+},
+{
+"q": "colheita de trigo e armazenamento de grãos",
+"want": "t22-en",
+"kind": "pt-en"
+},
+{
+"q": "hotel with sea view and pool",
+"want": "t23-en",
+"kind": "en-en"
+},
+{
+"q": "hotel com vista para o mar e piscina",
+"want": "t23-pt",
+"kind": "pt-pt"
+},
+{
+"q": "hotel with sea view and pool",
+"want": "t23-pt",
+"kind": "en-pt"
+},
+{
+"q": "hotel com vista para o mar e piscina",
+"want": "t23-en",
+"kind": "pt-en"
+}
+]
+}

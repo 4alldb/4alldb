@@ -1,0 +1,16 @@
+[package]
+publish = false
+name = "fouralldb-proto"
+description = "4alldb wire protocol: frames and message types (docs/spec/protocol.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

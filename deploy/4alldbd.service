@@ -1,0 +1,27 @@
+# systemd unit for the 4alldb server (OR-02). Installed by scripts/install.sh.
+[Unit]
+Description=4alldb database server
+Documentation=file:///usr/local/share/doc/4alldb/README.md
+After=network.target
+
+[Service]
+Type=simple
+User=4alldb
+Group=4alldb
+ExecStart=/usr/local/bin/4alldbd --config /etc/4alldb.conf
+# First start only: FOURALLDB_ADMIN_PASSWORD creates the administrator (ADR-0009).
+EnvironmentFile=-/etc/4alldb/4alldbd.env
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+KillSignal=SIGTERM
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/4alldb
+StateDirectory=4alldb
+
+[Install]
+WantedBy=multi-user.target

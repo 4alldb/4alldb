@@ -1,0 +1,41 @@
+[package]
+publish = false
+name = "fouralldb-core"
+description = "4alldb core: record model, storage, embedding, binary store, graph and 4QL"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+unicode-normalization.workspace = true
+blake3.workspace = true
+fastcdc.workspace = true
+zstd.workspace = true
+uuid.workspace = true
+unicode-width.workspace = true
+redb.workspace = true
+tracing.workspace = true
+argon2.workspace = true
+imagesize.workspace = true
+kamadak-exif.workspace = true
+lopdf.workspace = true
+lofty.workspace = true
+zip.workspace = true
+tar.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+fastcdc.workspace = true
+
+[lints]
+workspace = true
+
+# kamadak-exif is imported as `exif`, which cargo-machete cannot map to the package name.
+[package.metadata.cargo-machete]
+ignored = ["kamadak-exif"]

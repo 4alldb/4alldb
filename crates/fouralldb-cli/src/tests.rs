@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#![allow(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap/expect is the test failure"
+)]
+use super::*;
+use crate::repl::Submit;
+
+// @id TEST-UI-cli-003 @fr OR-08 @type UI
+// Por quê: the requester asked (2026-12-09) for a more flexible shell where a complete statement
+// runs without ';'. The cases with ';' inside quotes and $$ blocks keep their meaning.
+#[test]
+fn input_waits_for_open_quotes_and_dollar_blocks_but_not_for_a_semicolon() {
+    use repl::{Input, classify};
+    assert_eq!(
+        classify("FIND IN books", Submit::Wait),
+        Input::Statements(vec!["FIND IN books".into()])
+    );
+    assert_eq!(
+        classify("FIND IN books;", Submit::Wait),
+        Input::Statements(vec!["FIND IN books".into()])
+    );
+    assert_eq!(
+        classify(
+            "INSERT INTO b DOC {} NOTE 'a;' GRAPH $$SET self:X;",
+            Submit::Wait
+        ),
+        Input::Incomplete
+    );
+    assert!(
+        matches!(classify("INSERT INTO b DOC {} NOTE 'a;' GRAPH $$SET self:X;$$;", Submit::Wait), Input::Statements(v) if v.len() == 1)
+    );
+    assert_eq!(
+        classify("FIND IN b WHERE DOC.t = 'x;", Submit::Wait),
+        Input::Incomplete
+    );
+    assert_eq!(classify("\\q", Submit::Wait), Input::Meta(repl::Meta::Quit));
+}
+
+// @id TEST-UI-cli-004 @fr OR-08 @type UI
+#[test]
+fn completion_suggests_keywords_and_collection_names() {
+    use rustyline::completion::Completer;
+    // Por quê: Shell gained a `hinter` field (history hints); the completion asserts are unchanged.
+    let h = Shell {
+        color: false,
+        hinter: rustyline::hint::HistoryHinter::new(),
+        collections: std::cell::RefCell::new(vec![
+            "books".into(),
+            "bookmarks".into(),
+            "films".into(),
+        ]),
+    };
+    let hist = rustyline::history::DefaultHistory::new();
+    let ctx = rustyline::Context::new(&hist);
+    let (s, c) = h.complete("FIN", 3, &ctx).unwrap();
+    assert_eq!((s, c), (0, vec!["FIND".to_owned()]));
+    let (s, mut c) = h.complete("FIND IN boo", 11, &ctx).unwrap();
+    c.sort();
+    assert_eq!(
+        (s, c),
+        (8, vec!["bookmarks".to_owned(), "books".to_owned()])
+    );
+}
+
+#[test]
+fn params_take_json_values_or_fall_back_to_strings() {
+    let a = parse_args(&[
+        "--param".into(),
+        "y=1965".into(),
+        "--param".into(),
+        "t=Dune".into(),
+        "--json".into(),
+        "-c".into(),
+        "FIND IN b".into(),
+    ])
+    .unwrap();
+    assert_eq!(a.params["y"], json!(1965));
+    assert_eq!(a.params["t"], json!("Dune"));
+    assert!(a.json);
+    assert!(parse_args(&["--bogus".into()]).is_err());
+}
+
+// @id TEST-UI-cli-100 @fr FR-58 @type UI
+// Finding a08: a large parameter value comes from a file, past the OS limit on one argv entry.
+#[test]
+fn a_parameter_value_can_be_read_from_a_file_and_stays_a_string() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.txt");
+    let big = "palavra ".repeat(80_000); // 640 000 bytes, far above the 128 KiB argv limit
+    std::fs::write(&path, &big).unwrap();
+    assert_eq!(
+        param_value(&format!("@{}", path.display())).unwrap(),
+        Value::String(big)
+    );
+    // Digits in a file stay text; only inline values are parsed as JSON.
+    std::fs::write(&path, "123").unwrap();
+    assert_eq!(
+        param_value(&format!("@{}", path.display())).unwrap(),
+        Value::String("123".into())
+    );
+    assert_eq!(param_value("123").unwrap(), serde_json::json!(123));
+    assert_eq!(
+        param_value("not json").unwrap(),
+        Value::String("not json".into())
+    );
+    let missing = param_value("@/definitely/not/here.txt").unwrap_err();
+    assert!(missing.contains("/definitely/not/here.txt"), "{missing}");
+}
+
+// @id TEST-UI-cli-101 @fr FR-85 @type UI
+// Why: the shell switches and lists databases; \c keeps meaning "current collection".
+#[test]
+fn the_shell_switches_and_lists_databases() {
+    use repl::{Input, classify};
+    assert_eq!(
+        classify("\\db vendas", Submit::Wait),
+        Input::Meta(repl::Meta::Database(Some("vendas".into())))
+    );
+    assert_eq!(
+        classify("\\db", Submit::Wait),
+        Input::Meta(repl::Meta::Database(None))
+    );
+    assert_eq!(
+        classify("\\l+", Submit::Wait),
+        Input::Meta(repl::Meta::Databases)
+    );
+    assert_eq!(classify("\\l", Submit::Wait), Input::Meta(repl::Meta::List));
+    assert_eq!(
+        repl::location_label(Some("vendas"), Some("pedidos")).as_deref(),
+        Some("vendas/pedidos")
+    );
+    assert_eq!(
+        repl::location_label(Some("default"), Some("books")).as_deref(),
+        Some("books")
+    );
+    assert_eq!(
+        repl::location_label(Some("vendas"), None).as_deref(),
+        Some("vendas/")
+    );
+    assert_eq!(repl::location_label(Some("default"), None), None);
+}

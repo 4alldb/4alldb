@@ -1,0 +1,22 @@
+/target
+*.swp
+fuzz/target/
+fuzz/corpus/
+fuzz/artifacts/
+
+# Agent/harness runtime state — not project deliverables
+.agent/
+.claude/
+.pi/
+.git/
+.ohmyrust/
+
+# Local notes and files kept out of the repository
+.4alldb/
+
+# Maintainer-only documents: symlinks into the private repository
+/AGENTS.md
+/plans
+/docs/up
+/docs/decisions
+/docs/traceability.md

@@ -1,0 +1,41 @@
+[package]
+name = "fouralldb-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+fouralldb-core = { path = "../crates/fouralldb-core" }
+fouralldb-proto = { path = "../crates/fouralldb-proto" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "fql"
+path = "fuzz_targets/fql.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "cypher"
+path = "fuzz_targets/cypher.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "frame"
+path = "fuzz_targets/frame.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "extract"
+path = "fuzz_targets/extract.rs"
+test = false
+doc = false

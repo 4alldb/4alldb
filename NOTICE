@@ -1,0 +1,11 @@
+4alldb
+Copyright (C) 2026 Einar César Santos. All rights reserved except as granted below.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License version 3 (AGPL-3.0-only), as published by the Free Software
+Foundation. See LICENSE. It is distributed WITHOUT ANY WARRANTY.
+
+Commercial licensing: the copyright holder also licenses 4alldb under separate commercial terms
+(use without the AGPL obligations, and an advanced edition). Contact the copyright holder.
+
+Third-party assets: see crates/fouralldb-core/assets/NOTICE.md (embedding models, MIT).

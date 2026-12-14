@@ -14,7 +14,7 @@ CODE = [
     (range(1, 5), "core::engine::records, core::id"), (range(5, 11), "core::doc, core::engine::records"),
     (range(11, 16), "core::note, core::embed, core::engine::{vector,hnsw}"), (range(16, 23), "core::cypher, core::engine::graph"),
     (range(23, 33), "core::blob, core::engine::records"), (range(33, 41), "core::extract, core::engine::records"),
-    (range(41, 53), "core::fql, core::engine, core::render"), (range(53, 59), "server::service, server::config, client"),
+    (range(41, 53), "core::fql, core::engine, core::render"), (range(53, 59), "server::service, server::config, client"), (range(92, 98), "server::http, server::service, server::config"),
     (range(59, 66), "core::i18n, core::render, i18n/*.toml"),
 ]
 OTHER = {"FR-85": "core::engine::catalog, core::fql, server::service", "FR-86": "core::engine::catalog", "FR-87": "core::engine::catalog (grants)", "FR-88": "core::blob::{store,object}, server::config", "FR-89": "core::engine::binmove, core::engine::admin (compact)", "FR-90": "core::engine::transfer", "FR-91": "core::engine::transfer", "FR-83": "core::engine::group_commit, core::engine::records", "FR-84": "core::engine::{admin,mod}, server::config", "OR-01": "server::config", "OR-02": "deploy/4alldbd.service, scripts/install.sh", "OR-03": "server::service, server::main",

@@ -9,7 +9,8 @@ run() { # file, sed expression, cargo test args...
   sed -i "$expr" "$file"
   if cmp -s "$file" "$file.sentinel"; then echo "SENTINEL-NOOP $file: $expr"; fails=$((fails+1)); mv "$file.sentinel" "$file"; return; fi
   if ! cargo test -q --no-run "$@" >/dev/null 2>&1; then echo "SENTINEL-BROKEN (does not compile) $file: $expr"; fails=$((fails+1))
-  elif cargo test -q "$@" >/dev/null 2>&1; then echo "SENTINEL-MISSED $file: $expr"; fails=$((fails+1))
+  # A mutant may hang instead of failing: the time limit counts as caught.
+  elif timeout 180 cargo test -q "$@" >/dev/null 2>&1; then echo "SENTINEL-MISSED $file: $expr"; fails=$((fails+1))
   else echo "sentinel caught: $file: $expr"; fi
   # A restored file is older than the mutant's build: touch it, or cargo keeps the mutant.
   mv "$file.sentinel" "$file"; touch "$file"
@@ -44,5 +45,14 @@ run $C/src/engine/admin.rs 's/    db.compact(redb::CompactionMode::Balanced)/   
 run $C/src/engine/transfer/export.rs 's/(None, Some(_)) => Some(all_ids(&kv, &colls)?),/(None, Some(_)) => None,/' -p fouralldb-core --test engine_transfer export_of_some_collections
 run $C/src/engine/admin.rs 's/    let extra = ctx.engine.cfg.help;/    let extra: \&[HelpTopic] = \&[("GRANT", "GRANT", "GRANT")];/' -p fouralldb-core --test engine_edition help_lists_only
 run $C/src/engine/transfer/import.rs 's/std::io::copy(&mut file, &mut hasher).map_err(io_err)?;/file.read_to_end(\&mut bytes).map_err(io_err)?; hasher.update(\&bytes);/' -p fouralldb-cli --test e2e importing_a_bundle
+# -- HTTP API (ADR-0029) --
+H=crates/fouralldb-server/src/http.rs
+run $H 's/let (user, role) = authenticate(&state, req.headers().get(header::AUTHORIZATION)).await?;/let (user, role) = authenticate(\&state, req.headers().get(header::AUTHORIZATION)).await.unwrap_or(("admin".into(), Role::Admin));/' -p fouralldb-server --test http every_route_needs
+run $H 's/if all.get(&id)?.user != user {/if all.get(\&id)?.user.is_empty() \&\& user.is_empty() {/' -p fouralldb-server --lib an_upload_belongs
+run $H 's/if raw.len() + data.len() > MAX_REQUEST_BYTES {/if false {/;s/if body.size_hint().lower() > limit {/if false {/' -p fouralldb-server --test http oversized_mistyped
+run $H 's/if size > limit {/if false {/' -p fouralldb-server --test http uploads_refuse_paths
+run $H 's/flag.store(true, Ordering::Relaxed);/let _ = flag;/' -p fouralldb-server --test http closing_the_connection
+run $H 's/.header_read_timeout(HEADER_TIMEOUT)/.header_read_timeout(None)/' -p fouralldb-server --test http idle_http_connections
+run $H 's/let n = b.len().min(256 << 10);/let n = b.len();/;s/mpsc::channel(8)/mpsc::channel(4096)/' -p fouralldb-server --test http a_large_binary
 echo "sentinel: $fails missed"
 [ "$fails" -eq 0 ]

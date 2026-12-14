@@ -4,4 +4,5 @@
 pub mod app;
 pub mod config;
 pub mod edition;
+mod http;
 pub mod service;

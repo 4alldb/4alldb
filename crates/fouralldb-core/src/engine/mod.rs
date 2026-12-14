@@ -293,6 +293,8 @@ pub struct DownloadMeta {
     pub media_type: String,
     /// Original file name.
     pub name: Option<String>,
+    /// Warning codes known before the first byte (the HTTP API sends them as a header).
+    pub warnings: Vec<String>,
 }
 
 /// Binary transfer channel between the engine and the client connection.

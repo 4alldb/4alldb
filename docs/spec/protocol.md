@@ -1,5 +1,7 @@
 # 4alldb wire protocol — version 1
 
+The optional HTTP API has its own contract: [http-api.yaml](http-api.yaml).
+
 Transport: TCP (default `127.0.0.1:16180`), optionally TLS 1.3/1.2 via rustls. Byte order: big-endian.
 
 ## Frame
@@ -16,7 +18,7 @@ Payload larger than 8 MiB → `ERROR PROTO-FRAME` and connection close (no alloc
 | Code | Name | Direction | Payload |
 |---|---|---|---|
 | 0x01 | HELLO | C→S | `{"protocol":1,"client":"4alldb/0.1","language":"pt-BR"}` |
-| 0x02 | HELLO | S→C (ack) | `{"protocol":1,"server":"0.2.0","edition":"Community","language":"pt-BR","auth":["password","token"],"warnings":[]}` |
+| 0x02 | HELLO | S→C (ack) | `{"protocol":1,"server":"0.3.0","edition":"Community","language":"pt-BR","auth":["password","token"],"warnings":[]}` |
 | 0x03 | AUTH | C→S | `{"user":"admin","password":"…"}` or `{"token":"…"}` |
 | 0x10 | QUERY | C→S | `{"text":"FIND …","params":{"y":1965},"verbosity":"brief","format":"json","language":null,"width":null}` |
 | 0x20 | DATA | both | raw bytes of a binary (upload after `UPLOAD_READY`; download after `DOWNLOAD_START`) |

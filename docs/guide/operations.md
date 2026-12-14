@@ -29,6 +29,23 @@ Order of increasing priority: TOML file (`--config`), flags (`--port 16181`, `--
 | `max_result_rows` | `100000` | |
 | `shutdown_grace_secs` | `10` | |
 | `workers` | `0` (all cores) | CPU worker threads |
+| `http_port` | — (off) | HTTP API; suggested `16181` |
+| `http_max_upload_bytes` | `1073741824` | largest `POST /v1/uploads`; TCP transfers have no limit |
+| `http_upload_ttl_secs` | `3600` | unused uploads are deleted after this |
+
+## HTTP API
+Off unless `http_port` is set; the contract is [docs/spec/http-api.yaml](../spec/http-api.yaml). It shares `bind`, TLS and `max_connections` with TCP.
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:16181/v1/server
+curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"SHOW COLLECTIONS"}' http://127.0.0.1:16181/v1/query
+```
+
+- Prefer tokens (`CREATE TOKEN FOR admin`): `Basic` checks the password on every request.
+- Behind a reverse proxy: bind on loopback and terminate TLS in the proxy.
+- A connection that sends nothing for 10 s is closed.
+- Pending uploads live in `<data_dir>/http-uploads` and are deleted on restart.
 
 ## Service
 ```sh

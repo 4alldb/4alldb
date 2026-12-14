@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::{BinaryIo, DbError, Engine, Outcome, Params, Session};
-use crate::fql::{FqlError, Statement};
+use crate::fql::{FqlError, Role, Statement};
 
 /// Name of the database held by the data directory itself.
 pub const DEFAULT_DATABASE: &str = "default";
@@ -39,6 +39,12 @@ pub trait Host: Send + Sync {
 
     /// Whether this edition lets `user` in.
     fn may_log_in(&self, user: &str) -> bool;
+
+    /// Whether `user`, with the global `role`, may write somewhere and so send a binary ahead of
+    /// its statement (HTTP uploads). The statement itself checks the role again.
+    fn may_upload(&self, _user: &str, role: Role) -> bool {
+        role != Role::Read
+    }
 }
 
 /// The community host: the `default` database and the `admin` account.

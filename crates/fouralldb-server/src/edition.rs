@@ -15,6 +15,11 @@ pub trait Edition: Send + Sync {
     /// Product edition, sent to clients in the handshake.
     fn name(&self) -> &'static str;
 
+    /// Features beyond the community edition, listed by `GET /v1/server`.
+    fn capabilities(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Applies the edition's own settings to the engine configuration.
     ///
     /// # Errors

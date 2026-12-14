@@ -4,7 +4,7 @@ exclude = ["fuzz"]
 members = ["crates/fouralldb-core", "crates/fouralldb-proto", "crates/fouralldb-client", "crates/fouralldb-server", "crates/fouralldb-cli"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 rust-version = "1.100"
@@ -25,6 +25,10 @@ fastcdc = "5"
 uuid = { version = "1", features = ["v7", "v4"] }
 argon2 = "0.6"
 tracing = "0.1"
+# HTTP API (ADR-0029): HTTP/1.1 server only.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 toml = "1"
 rustyline = "19"

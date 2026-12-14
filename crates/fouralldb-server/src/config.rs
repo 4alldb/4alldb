@@ -11,6 +11,12 @@ pub struct Config {
     pub bind: String,
     /// TCP port (default 16180, FR-53).
     pub port: u16,
+    /// HTTP API port (ADR-0029); absent = the HTTP listener is off.
+    pub http_port: Option<u16>,
+    /// Largest binary accepted by `POST /v1/uploads`.
+    pub http_max_upload_bytes: u64,
+    /// Seconds an unused upload is kept.
+    pub http_upload_ttl_secs: u64,
     /// Data directory.
     pub data_dir: PathBuf,
     /// Default compression for new collections.
@@ -54,6 +60,9 @@ impl Default for Config {
         Config {
             bind: "127.0.0.1".into(),
             port: 16180,
+            http_port: None,
+            http_max_upload_bytes: 1 << 30,
+            http_upload_ttl_secs: 3600,
             data_dir: PathBuf::from("/var/lib/4alldb"),
             default_compression: "balanced".into(),
             max_document_size: 16 << 20,
@@ -102,9 +111,12 @@ fn bad(key: &str, detail: impl Into<String>) -> ConfigError {
 }
 
 /// Recognized keys (TOML names; env is `FOURALLDB_` + upper case; flags are `--` + dashes).
-pub const KEYS: [&str; 27] = [
+pub const KEYS: [&str; 30] = [
     "bind",
     "port",
+    "http_port",
+    "http_max_upload_bytes",
+    "http_upload_ttl_secs",
     "data_dir",
     "default_compression",
     "max_document_size",
@@ -206,6 +218,11 @@ impl Config {
         match key {
             "bind" => self.bind = v.to_owned(),
             "port" => self.port = num(key, v)?,
+            "http_port" => {
+                self.http_port = (!v.is_empty()).then(|| num(key, v)).transpose()?;
+            }
+            "http_max_upload_bytes" => self.http_max_upload_bytes = num(key, v)?,
+            "http_upload_ttl_secs" => self.http_upload_ttl_secs = num(key, v)?,
             "data_dir" => self.data_dir = PathBuf::from(v),
             "default_compression" => self.default_compression = v.to_ascii_lowercase(),
             "max_document_size" => self.max_document_size = num(key, v)?,
@@ -250,6 +267,9 @@ impl Config {
         }
         if !["text", "json"].contains(&self.log_format.as_str()) {
             return Err(bad("log_format", "use text or json"));
+        }
+        if self.http_port == Some(self.port) && self.port != 0 {
+            return Err(bad("http_port", "must differ from port"));
         }
         if self.max_connections == 0 {
             return Err(bad("max_connections", "must be at least 1"));

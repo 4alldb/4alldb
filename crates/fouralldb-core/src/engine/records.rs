@@ -2023,6 +2023,7 @@ pub(crate) fn fetch(
         out.warn("BIN-RANGE-TRUNCATED", &[("size", size.to_string())]);
     }
     let meta = DownloadMeta {
+        warnings: out.warnings.iter().map(|w| w.code.clone()).collect(),
         size: end - start,
         hash,
         media_type: bin

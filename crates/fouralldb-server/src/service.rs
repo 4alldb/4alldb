@@ -4,6 +4,7 @@
 
 use crate::config::Config;
 use crate::edition::{Community, Edition};
+use crate::http;
 use fouralldb_core::engine::{
     BinaryIo, DEFAULT_DATABASE, DbError, DownloadMeta, Engine, EngineConfig, Host, Outcome, Params,
     Session,
@@ -24,7 +25,7 @@ use tokio::sync::{Semaphore, mpsc, watch};
 /// Rows per RESULT frame (FR-56).
 const BATCH_ROWS: usize = 500;
 /// Fixed delay before answering a failed login (brute force).
-const AUTH_DELAY: Duration = Duration::from_millis(300);
+pub(crate) const AUTH_DELAY: Duration = Duration::from_millis(300);
 
 /// Startup failure with a stable code and catalog arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +55,8 @@ impl From<DbError> for StartError {
 pub struct Running {
     /// Bound address.
     pub addr: SocketAddr,
+    /// Bound address of the HTTP API, when `http_port` is set.
+    pub http_addr: Option<SocketAddr>,
     /// The engine (tests, stats).
     pub engine: Arc<Engine>,
     shutdown: watch::Sender<bool>,
@@ -86,7 +89,7 @@ impl Running {
     }
 }
 
-trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 fn tls_acceptor(cfg: &Config) -> Result<Option<tokio_rustls::TlsAcceptor>, StartError> {
@@ -184,41 +187,70 @@ pub async fn start_edition(
         }
     }
     let tls = tls_acceptor(&cfg)?;
-    let listener = TcpListener::bind((cfg.bind.as_str(), cfg.port))
-        .await
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AddrInUse {
-                StartError {
-                    code: "SRV-PORT-IN-USE".into(),
-                    args: vec![
-                        ("port".into(), cfg.port.to_string()),
-                        ("address".into(), cfg.bind.clone()),
-                    ],
-                }
-            } else {
-                StartError {
-                    code: "SRV-CONFIG".into(),
-                    args: vec![(
-                        "detail".into(),
-                        format!("bind {}:{}: {e}", cfg.bind, cfg.port),
-                    )],
-                }
-            }
-        })?;
-    let addr = listener.local_addr().map_err(|e| StartError {
-        code: "SRV-CONFIG".into(),
-        args: vec![("detail".into(), e.to_string())],
-    })?;
+    let (listener, addr) = bind(&cfg, "port", cfg.port).await?;
+    let http = match cfg.http_port {
+        Some(port) => Some(bind(&cfg, "http_port", port).await?),
+        None => None,
+    };
     tracing::info!(target: "4alldbd", "{}", log_msg(&cfg, "log.ready", &[("address", addr.to_string()), ("version", env!("CARGO_PKG_VERSION").into())]));
     let (tx, rx) = watch::channel(false);
     let cfg = Arc::new(cfg);
-    let task = tokio::spawn(accept_loop(listener, tls, dbs, edition.name(), cfg, rx));
+    let http_addr = http.as_ref().map(|(_, a)| *a);
+    let http = match http {
+        Some((l, a)) => {
+            let state = http::State::new(dbs.clone(), cfg.clone(), edition)?;
+            tracing::info!(target: "4alldbd", "{}", log_msg(&cfg, "log.ready", &[("address", a.to_string()), ("version", env!("CARGO_PKG_VERSION").into())]));
+            Some((l, Arc::new(state)))
+        }
+        None => None,
+    };
+    let task = tokio::spawn(accept_loop(
+        listener,
+        http,
+        tls,
+        dbs,
+        edition.name(),
+        cfg,
+        rx,
+    ));
     Ok(Running {
         addr,
+        http_addr,
         engine,
         shutdown: tx,
         task,
     })
+}
+
+/// Binds one of the two listeners; `key` is the setting a failure names.
+async fn bind(cfg: &Config, key: &str, port: u16) -> Result<(TcpListener, SocketAddr), StartError> {
+    let err = |e: std::io::Error| {
+        if e.kind() == std::io::ErrorKind::AddrInUse {
+            StartError {
+                code: "SRV-PORT-IN-USE".into(),
+                args: vec![
+                    ("port".into(), port.to_string()),
+                    ("address".into(), cfg.bind.clone()),
+                    ("key".into(), key.into()),
+                    ("flag".into(), key.replace('_', "-")),
+                    (
+                        "env".into(),
+                        format!("FOURALLDB_{}", key.to_ascii_uppercase()),
+                    ),
+                ],
+            }
+        } else {
+            StartError {
+                code: "SRV-CONFIG".into(),
+                args: vec![("detail".into(), format!("bind {}:{port}: {e}", cfg.bind))],
+            }
+        }
+    };
+    let listener = TcpListener::bind((cfg.bind.as_str(), port))
+        .await
+        .map_err(err)?;
+    let addr = listener.local_addr().map_err(err)?;
+    Ok((listener, addr))
 }
 
 fn save_all(dbs: &dyn Host) -> Result<(), DbError> {
@@ -233,8 +265,19 @@ fn log_msg(cfg: &Config, key: &str, args: &[(&str, String)]) -> String {
     fouralldb_core::i18n::t(lang, key, args)
 }
 
+/// The next connection of an optional listener.
+async fn accept_on(
+    l: Option<&TcpListener>,
+) -> std::io::Result<(tokio::net::TcpStream, SocketAddr)> {
+    match l {
+        Some(l) => l.accept().await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn accept_loop(
     listener: TcpListener,
+    http: Option<(TcpListener, Arc<http::State>)>,
     tls: Option<tokio_rustls::TlsAcceptor>,
     dbs: Arc<dyn Host>,
     edition: &'static str,
@@ -245,10 +288,14 @@ async fn accept_loop(
     let mut conns = tokio::task::JoinSet::new();
     let mut save_tick = tokio::time::interval(Duration::from_secs(300));
     save_tick.tick().await;
+    let http_listener = http.as_ref().map(|(l, _)| l);
     loop {
         tokio::select! {
             _ = stop.changed() => break,
             _ = save_tick.tick() => {
+                if let Some((_, state)) = &http {
+                    state.sweep();
+                }
                 let d = dbs.clone();
                 // OR-07: save the vector graphs of every open database at intervals.
                 match tokio::task::spawn_blocking(move || save_all(d.as_ref())).await {
@@ -257,7 +304,12 @@ async fn accept_loop(
                     Err(err) => tracing::warn!(error = %err, "periodic index save did not finish"),
                 }
             }
-            accepted = listener.accept() => {
+            (accepted, api) = async {
+                tokio::select! {
+                    a = listener.accept() => (a, None),
+                    a = accept_on(http_listener) => (a, http.as_ref().map(|(_, s)| s.clone())),
+                }
+            } => {
                 let Ok((tcp, peer)) = accepted else { continue };
                 let _ = tcp.set_nodelay(true);
                 let permit = slots.clone().try_acquire_owned();
@@ -270,12 +322,13 @@ async fn accept_loop(
                         },
                         None => Box::new(tcp),
                     };
-                    match permit {
-                        Ok(p) => {
+                    match (permit, api) {
+                        (permit, Some(state)) => http::serve(stream, state, stop, permit.is_err()).await,
+                        (Ok(p), None) => {
                             connection(stream, dbs, edition, cfg, stop).await;
                             drop(p);
                         }
-                        Err(_) => refuse(stream, &cfg).await,
+                        (Err(_), None) => refuse(stream, &cfg).await,
                     }
                     tracing::debug!(target: "4alldbd", %peer, "connection closed");
                 });
@@ -814,36 +867,17 @@ async fn run_query(
     };
     // Untrusted: keep it in a sane range so a hostile value cannot blow up rendering.
     let width = payload["width"].as_u64().map(|w| w.clamp(20, 500) as usize);
-    if text.len() > c.cfg.max_statement_bytes {
-        let lang = c.lang(lang_opt.as_deref());
-        c.error(
-            id,
-            &DbError::new(
-                "SRV-STATEMENT-LIMIT",
-                &[("limit", c.cfg.max_statement_bytes.to_string())],
-            ),
-            "",
-            lang,
-            format,
-        )
-        .await;
-        return None;
-    }
-    let mut stmt = match c.dbs.parse(&text) {
+    let mut stmt = match parse_statement(c.dbs.as_ref(), &c.cfg, &text) {
         Ok(s) => s,
         Err(e) => {
             let lang = c.lang(lang_opt.as_deref());
-            let mut args = e.args;
-            if !args.iter().any(|(k, _)| k == "detail") {
-                args.push(("detail".into(), e.detail.clone()));
-            }
-            let d = DbError {
-                code: e.code,
-                args,
-                span: Some((e.offset, e.len)),
-                detail: e.detail,
+            // An oversized statement is not echoed back.
+            let echo = if e.code == "SRV-STATEMENT-LIMIT" {
+                ""
+            } else {
+                &text
             };
-            c.error(id, &d, &text, lang, format).await;
+            c.error(id, &e, echo, lang, format).await;
             return None;
         }
     };
@@ -857,7 +891,7 @@ async fn run_query(
             .await;
         return None;
     }
-    let mut session = match &c.session {
+    let session = match &c.session {
         Some(s) => {
             let mut s = s.clone();
             // Role changes apply from the next statement (UC-15 1.3.4).
@@ -890,25 +924,11 @@ async fn run_query(
         },
         _ => None,
     };
-    let engine = c.engine.clone();
-    let dbs = c.dbs.clone();
     let out = c.out.clone();
-    // Binary transfers may take as long as the file needs (FR-23, vision §10.1); other statements
-    // are bounded by the query timeout.
-    let transfers = matches!(
-        &stmt.kind,
-        fql::Stmt::FetchBinary { .. } | fql::Stmt::Extension { .. }
-    ) || matches!(&stmt.kind, fql::Stmt::Insert { records, .. } if records.iter().any(|r| r.binary.is_some()))
-        || matches!(&stmt.kind, fql::Stmt::Update { actions, .. } if actions.iter().any(|a| matches!(a, fql::UpdateAction::Binary(_))));
-    let timeout = if transfers {
-        Duration::MAX
-    } else {
-        Duration::from_secs(c.cfg.query_timeout_secs)
-    };
-    let slow = Duration::from_millis(c.cfg.slow_query_ms);
+    let timeout = timeout_for(&c.cfg, &stmt);
     let pipes2 = pipes.clone();
     let text2 = text.clone();
-    let mut io = NetIo {
+    let io = NetIo {
         out: out.clone(),
         id,
         pipes: pipes.clone(),
@@ -916,7 +936,6 @@ async fn run_query(
         downloaded: false,
     };
     let engine_cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let exec_cancel = engine_cancel.clone();
     let cancel_for_handle = engine_cancel.clone();
     let stop = Arc::new(tokio::sync::Notify::new());
     *pipes.running.lock().unwrap_or_else(|p| p.into_inner()) = Some(RunningStmt {
@@ -924,11 +943,16 @@ async fn run_query(
         stop: stop.clone(),
         early: stmt.kind.cancellable_read(),
     });
-    let exec = tokio::task::spawn_blocking(move || {
-        let started = Instant::now();
-        let r = dbs.execute(&stmt, &mut session, &params, Some(&mut io), exec_cancel);
-        let downloaded = io.downloaded;
-        (r, session, started.elapsed(), downloaded, engine)
+    let exec = execute(Job {
+        dbs: c.dbs.clone(),
+        cfg: c.cfg.clone(),
+        engine: c.engine.clone(),
+        stmt,
+        text,
+        session,
+        params,
+        io,
+        cancel: engine_cancel,
     });
     let conn_lang = lang;
     let handle = tokio::spawn(async move {
@@ -965,7 +989,7 @@ async fn run_query(
             );
             return None;
         };
-        let Ok(Ok((result, session, elapsed, downloaded, engine))) = joined else {
+        let Ok(Ok((result, session, io))) = joined else {
             pipes2.cancelled.store(true, Ordering::SeqCst);
             cancel_for_handle.store(true, Ordering::Relaxed);
             let e = DbError::new("SRV-TIMEOUT", &[("limit", timeout.as_secs().to_string())]);
@@ -982,11 +1006,7 @@ async fn run_query(
             );
             return None;
         };
-        if elapsed > slow {
-            engine.record_slow(&mask_secrets(&text2), elapsed.as_millis() as u64);
-            tracing::warn!(target: "slow_query", ms = elapsed.as_millis() as u64, statement = %mask_secrets(&text2), "slow statement");
-        }
-        if downloaded {
+        if io.downloaded {
             peer_gone(
                 out.send(Frame::new(Kind::End, id, b"{}".to_vec())).await,
                 "download end",
@@ -1024,6 +1044,98 @@ async fn run_query(
         Some(session)
     });
     Some(handle)
+}
+
+/// Size limit and syntax: what every protocol checks before running a statement.
+pub(crate) fn parse_statement(
+    dbs: &dyn Host,
+    cfg: &Config,
+    text: &str,
+) -> Result<fql::Statement, DbError> {
+    if text.len() > cfg.max_statement_bytes {
+        return Err(DbError::new(
+            "SRV-STATEMENT-LIMIT",
+            &[("limit", cfg.max_statement_bytes.to_string())],
+        ));
+    }
+    dbs.parse(text).map_err(|e| {
+        let mut args = e.args;
+        if !args.iter().any(|(k, _)| k == "detail") {
+            args.push(("detail".into(), e.detail.clone()));
+        }
+        DbError {
+            code: e.code,
+            args,
+            span: Some((e.offset, e.len)),
+            detail: e.detail,
+        }
+    })
+}
+
+/// Binary transfers may take as long as the file needs (FR-23, vision §10.1); other statements
+/// are bounded by the query timeout.
+pub(crate) fn timeout_for(cfg: &Config, stmt: &fql::Statement) -> Duration {
+    let transfers = matches!(
+        &stmt.kind,
+        fql::Stmt::FetchBinary { .. } | fql::Stmt::Extension { .. }
+    ) || matches!(&stmt.kind, fql::Stmt::Insert { records, .. } if records.iter().any(|r| r.binary.is_some()))
+        || matches!(&stmt.kind, fql::Stmt::Update { actions, .. } if actions.iter().any(|a| matches!(a, fql::UpdateAction::Binary(_))));
+    if transfers {
+        Duration::MAX
+    } else {
+        Duration::from_secs(cfg.query_timeout_secs)
+    }
+}
+
+/// The binary channel of one protocol.
+pub(crate) trait Transfer: BinaryIo + Send + 'static {
+    /// Called on the engine thread when the statement ends, even if nobody waits any more.
+    fn finished(&mut self, _ok: bool) {}
+}
+
+impl Transfer for NetIo {}
+
+/// One statement to run.
+pub(crate) struct Job<T> {
+    pub dbs: Arc<dyn Host>,
+    pub cfg: Arc<Config>,
+    pub engine: Arc<Engine>,
+    pub stmt: fql::Statement,
+    pub text: String,
+    pub session: Session,
+    pub params: Params,
+    pub io: T,
+    pub cancel: Arc<AtomicBool>,
+}
+
+pub(crate) type Done<T> = (Result<Outcome, DbError>, Session, T);
+
+/// Runs a statement on a blocking thread and keeps the slow-query log (NFR-07, BR-32).
+pub(crate) fn execute<T: Transfer>(job: Job<T>) -> tokio::task::JoinHandle<Done<T>> {
+    tokio::task::spawn_blocking(move || {
+        let Job {
+            dbs,
+            cfg,
+            engine,
+            stmt,
+            text,
+            mut session,
+            params,
+            mut io,
+            cancel,
+        } = job;
+        let started = Instant::now();
+        let r = dbs.execute(&stmt, &mut session, &params, Some(&mut io), cancel);
+        let elapsed = started.elapsed();
+        if elapsed > Duration::from_millis(cfg.slow_query_ms) {
+            let ms = elapsed.as_millis() as u64;
+            let masked = mask_secrets(&text);
+            engine.record_slow(&masked, ms);
+            tracing::warn!(target: "slow_query", ms, statement = %masked, "slow statement");
+        }
+        io.finished(r.is_ok());
+        (r, session, io)
+    })
 }
 
 async fn send_outcome(

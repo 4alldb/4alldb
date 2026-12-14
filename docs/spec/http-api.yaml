@@ -1,0 +1,155 @@
+openapi: 3.1.0
+info:
+  title: 4alldb HTTP API
+  version: "1"
+  license: { name: AGPL-3.0-only, identifier: AGPL-3.0-only }
+  description: |
+    Optional listener beside the TCP protocol (`http_port`). Same 4QL, same JSON, same error codes.
+    Stateless: every request authenticates, and `SET` / `USE` are refused. HTTP/1.1 only, no CORS.
+    Within `/v1` only additions are made; clients ignore unknown fields.
+servers:
+  - url: http://127.0.0.1:16181
+security:
+  - bearer: []
+  - basic: []
+paths:
+  /v1/server:
+    get:
+      summary: Version, edition, user, capabilities and limits (also the credential test)
+      responses:
+        "200":
+          description: Server information
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Server" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/query:
+    post:
+      summary: Runs one 4QL statement
+      description: |
+        `FETCH BINARY` (without `TO`) answers `application/octet-stream`. An error before the first byte
+        is JSON; after it, the connection is aborted and the body is shorter than `Content-Length`.
+        `BINARY STREAM $file` takes `params.file = "upload:<id>/<name>"` from `POST /v1/uploads`.
+        Closing the connection cancels the statement.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Query" }
+      responses:
+        "200":
+          description: Result of the statement, or the bytes of a binary
+          headers:
+            X-4alldb-Name: { description: Percent-encoded file name, schema: { type: string } }
+            X-4alldb-Hash: { description: BLAKE3 of the whole binary (hex), schema: { type: string } }
+            X-4alldb-Warnings: { description: Comma-separated warning codes, schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Result" }
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/uploads:
+    post:
+      summary: Sends the raw bytes of a binary (role write)
+      parameters:
+        - { name: name, in: query, required: true, description: File name without directories, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: Upload stored; consumed by the first statement that succeeds with it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/uploads/{id}:
+    delete:
+      summary: Discards an unused upload of the same user
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Discarded }
+        default: { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, description: API token (recommended) }
+    basic: { type: http, scheme: basic }
+  responses:
+    Error:
+      description: |
+        The `code` is authoritative; the status only guides: 400 syntax or value; 401 authentication;
+        403 `AUTH-FORBIDDEN`, `GRF-FORBIDDEN`, `4QL-EDITION`; 404 `*-NOT-FOUND`; 409 `*-EXISTS`,
+        conflicts, `4QL-EXPECT-MISMATCH`, `4QL-INDEX-UNIQUE`; 413 size limits; 422 `MASK-VIOLATION`;
+        503 shutdown or connection limit; 504 `SRV-TIMEOUT`; 507 `SRV-DISK-FULL`; 500 server faults.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Server:
+      type: object
+      properties:
+        product: { const: 4alldb }
+        server: { type: string, description: Server version }
+        api: { const: 1 }
+        edition: { type: string, examples: [Community, Enterprise] }
+        user: { type: string }
+        role: { enum: [read, write, admin] }
+        database: { type: string }
+        capabilities:
+          type: array
+          items: { type: string }
+          description: "Enterprise: databases, users, masks, dump, external_binaries"
+        limits:
+          type: object
+          properties:
+            max_statement_bytes: { type: integer }
+            max_request_bytes: { type: integer }
+            max_upload_bytes: { type: integer }
+            max_result_rows: { type: integer }
+            query_timeout_secs: { type: integer }
+    Query:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+        params: { type: object }
+        verbosity: { enum: [quiet, brief, full, debug] }
+        language: { type: string, examples: [en-US, pt-BR] }
+        database: { type: string, default: default }
+    Result:
+      type: object
+      properties:
+        status: { enum: [ok, cancelled] }
+        counts: { type: object }
+        elapsed_ms: { type: number }
+        warnings:
+          type: array
+          items:
+            type: object
+            properties: { code: { type: string }, message: { type: string } }
+        summary: { type: string }
+        ids: { type: array, items: { type: string } }
+        columns: { type: array, items: { type: string } }
+        rows: { type: array, items: { type: object } }
+        plan: { type: object }
+        extra: { type: object }
+    Upload:
+      type: object
+      properties:
+        upload_id: { type: string, format: uuid }
+        size: { type: integer }
+        expires: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        status: { const: error }
+        code: { type: string }
+        message: { type: string }
+        line: { type: [integer, "null"] }
+        column: { type: [integer, "null"] }
+        fragment: { type: [string, "null"] }
+        hint: { type: [string, "null"] }

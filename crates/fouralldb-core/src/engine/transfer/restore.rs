@@ -168,6 +168,7 @@ impl Engine {
                     offset: 0,
                 },
                 RequireMatch::No,
+                false,
             )],
             None,
         )?;

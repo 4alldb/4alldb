@@ -73,7 +73,8 @@ fn every_example_of_the_vision_parses_to_the_expected_tree() {
         records[0].binary.as_ref().unwrap().compression,
         Some(Level::Fast)
     );
-    let Arg::Lit(g) = &records[0].graph.arg else {
+    // Por quê: GRAPH passou a ser opcional (ADR-0041), então o campo é `Option<Text>`.
+    let Arg::Lit(g) = &records[0].graph.as_ref().unwrap().arg else {
         panic!()
     };
     assert!(
@@ -142,7 +143,7 @@ fn dollar_quoted_and_string_texts_are_kept_byte_for_byte() {
         Arg::Lit(json!("He said \"it's\" fine; isn't it?"))
     );
     assert_eq!(
-        records[0].graph.arg,
+        records[0].graph.as_ref().unwrap().arg,
         Arg::Lit(json!("SET self:X SET self.t = 'a'"))
     );
     assert_eq!(
@@ -190,11 +191,13 @@ fn syntax_errors_have_stable_codes_positions_and_fragments() {
 
 // @id TEST-UNIT-fql-034 @fr FR-01 @id UC-03-EXCEPTION-2A @type UNIT
 #[test]
-fn inserts_without_doc_note_or_graph_are_rejected_naming_the_part() {
+fn inserts_without_doc_or_note_are_rejected_naming_the_part() {
+    // Por quê: GRAPH deixou de ser obrigatório (ADR-0041, FR-103); sem ele vale o grafo gerado.
+    // Um INSERT sem GRAPH é válido (TEST-UNIT-fql-116).
     for (src, part) in [
         ("INSERT INTO b NOTE 'n' GRAPH 'SET self:X'", "DOC"),
         ("INSERT INTO b DOC {} GRAPH 'SET self:X'", "NOTE"),
-        ("INSERT INTO b DOC {} NOTE 'n'", "GRAPH"),
+        ("INSERT INTO b GRAPH 'SET self:X'", "DOC"),
     ] {
         let e = err(src);
         assert_eq!(e.code, "4QL-RECORD-MISSING-PART", "{src}");
@@ -652,6 +655,28 @@ fn with_literals_a_value_that_looks_like_a_credential_is_still_hidden() {
     }
     let plain = "FIND IN c WHERE DOC.title = 'Duna'";
     assert_eq!(redact(plain, true), plain);
+}
+
+// @id TEST-UNIT-fql-116 @fr FR-103 @fr FR-104 @type UNIT
+#[test]
+fn graph_is_optional_and_no_auto_follows_the_graph_text() {
+    let parse_insert = |src: &str| match parse(src).unwrap().kind {
+        Stmt::Insert { records, .. } => records,
+        other => panic!("{other:?}"),
+    };
+    let none = parse_insert("INSERT INTO c DOC {} NOTE 'n'");
+    assert!(none[0].graph.is_none() && !none[0].no_auto);
+    let off = parse_insert("INSERT INTO c DOC {} NOTE 'n' GRAPH 'SET self:C' NO AUTO");
+    assert!(off[0].graph.is_some() && off[0].no_auto);
+    let on = parse_insert("INSERT INTO c DOC {} NOTE 'n' GRAPH 'SET self:C' REQUIRE MATCH");
+    assert!(on[0].graph.is_some() && !on[0].no_auto);
+    assert!(parse("INSERT INTO c DOC {} NOTE 'n' GRAPH 'SET self:C' NO").is_err());
+    assert!(matches!(
+        parse("UPDATE c ID 'x' GRAPH 'SET self:C' NO AUTO")
+            .unwrap()
+            .kind,
+        Stmt::Update { .. }
+    ));
 }
 
 // @id TEST-UNIT-fql-113 @fr FR-98 @type UNIT

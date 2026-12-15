@@ -66,8 +66,11 @@ fn insert_stores_document_note_vectors_and_graph_with_system_keys() {
     assert_eq!(graph["relationships"][0]["type"], json!("WRITTEN_BY"));
     assert_eq!(db.stat("records"), 1);
     assert_eq!(db.stat("vectors"), 1);
-    assert_eq!(db.stat("nodes"), 2);
-    assert_eq!(db.stat("relationships"), 1);
+    // Por quê: o grafo gerado (ADR-0041, FR-103) complementa o GRAPH do usuário com a entidade
+    // `science fiction` (HAS_TAGS) e o idioma da nota (IN_LANGUAGE): 2 nós e 2 relações a mais.
+    assert_eq!(db.stat("nodes"), 4);
+    assert_eq!(db.stat("relationships"), 3);
+    assert_eq!(graph["relationships"][0]["type"], json!("WRITTEN_BY"));
 }
 
 // @id TEST-INT-insert-002 @fr FR-03 @id UC-03-EXCEPTION-5A @id OP-insertRecords @type INTEGRATION

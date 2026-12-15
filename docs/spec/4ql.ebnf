@@ -29,7 +29,8 @@ compression       = "COMPRESSION" , ( "none" | "fast" | "balanced" | "high" | "u
 
 (* Records *)
 insert          = "INSERT" , "INTO" , ident , record_parts , { "," , record_parts } ;
-record_parts    = "DOC" , json_or_param , "NOTE" , text_or_param , "GRAPH" , text_or_param ,
+record_parts    = "DOC" , json_or_param , "NOTE" , text_or_param ,
+                  [ "GRAPH" , text_or_param , [ "REQUIRE" , "MATCH" ] , [ "NO" , "AUTO" ] ] ,   (* ADR-0041 *)
                   [ "BINARY" , "STREAM" , text_or_param , [ compression ] ] ;
 find            = "FIND" , ( find_in | kind ) , [ "WHERE" , condition ] , [ return_clause ] ,
                   [ "ORDER" , "BY" , order_item , { "," , order_item } ] , [ "SKIP" , int_or_param ] , [ "LIMIT" , int_or_param ] ;
@@ -51,7 +52,7 @@ update_action   = ( "SET" , doc_path_ref , "=" , value )
                 | ( "UNSET" , doc_path_ref )
                 | ( "REPLACE" , "DOC" , json_or_param )
                 | ( "NOTE" , text_or_param )
-                | ( "GRAPH" , text_or_param )
+                | ( "GRAPH" , text_or_param , [ "REQUIRE" , "MATCH" ] , [ "NO" , "AUTO" ] )
                 | ( "BINARY" , "STREAM" , text_or_param , [ compression ] )
                 | ( "REMOVE" , "BINARY" ) ;
 

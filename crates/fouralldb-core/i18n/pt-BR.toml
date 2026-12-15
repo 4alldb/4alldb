@@ -285,6 +285,8 @@
 "err.4QL-MAX-AFFECTED" = "{matched} registro(s) correspondem, acima do limite {limit}; nada foi alterado. Aumente MAX para aplicar."
 "err.4QL-SCOPE-STREAM" = "BINARY STREAM não é permitido em {statement} sobre várias coleções."
 "summary.dry_run" = "Simulação: {count} registro(s) correspondem. Nada mudou; use EXPECT para aplicar."
+"err.4QL-GRAPH-GENERATED" = "{count} registro(s) sem a parte GRAPH: o grafo gerado foi gravado."
+"hint.4QL-GRAPH-GENERATED" = "Acrescente uma parte GRAPH para dizer mais (SET self:Rótulo, MERGE, CREATE); a parte gerada passa a só complementá-la. NO AUTO a desliga."
 "err.4QL-GRAPH-NO-MATCH" = "{count} registro(s): um MATCH no grafo não encontrou nada, então suas relações não foram criadas. Confira os nós de destino (rótulos e propriedades)."
 "err.VEC-STALE-MODEL" = "{collection}: {count} passagem(s) usam um modelo de embedding mais antigo e foram excluídas de NOTE NEAR. Rode REINDEX para reconstruir."
 "err.GRF-FORBIDDEN" = "{detail}."

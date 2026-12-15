@@ -148,8 +148,10 @@ pub struct RecordParts {
     pub doc: Arg,
     /// NOTE.
     pub note: Text,
-    /// GRAPH.
-    pub graph: Text,
+    /// GRAPH; absent when the record leaves it to the generated graph (ADR-0041).
+    pub graph: Option<Text>,
+    /// `NO AUTO` after the GRAPH text: no generated complement.
+    pub no_auto: bool,
     /// BINARY STREAM.
     pub binary: Option<BinarySpec>,
     /// `REQUIRE MATCH` after the GRAPH text (F1.2).
@@ -356,7 +358,7 @@ pub enum UpdateAction {
     /// `NOTE ...`.
     Note(Text),
     /// `GRAPH ...`.
-    Graph(Text, RequireMatch),
+    Graph(Text, RequireMatch, bool),
     /// `BINARY STREAM ...`.
     Binary(BinarySpec),
     /// `REMOVE BINARY`.

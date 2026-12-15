@@ -2,6 +2,7 @@
 //! Record statements: INSERT, FIND, GET, UPDATE, DELETE, FETCH BINARY (UC-03..UC-10).
 
 use super::Change;
+use super::autograph;
 use super::graph::{self, KvGraph};
 use super::kv::{
     self, ATTACHMENTS, BINARIES, CHUNKS, COLLECTIONS, INDEXES, IX_ENTRIES, Kv, META, NOTES,
@@ -697,7 +698,8 @@ pub(crate) fn insert(
     struct Prepared {
         doc: Map<String, Value>,
         note: PreparedNote,
-        graph: (cypher::Statement, usize),
+        graph: Option<(cypher::Statement, usize)>,
+        no_auto: bool,
         binary: Option<PreparedBinary>,
         origin: Option<Value>,
         require: crate::fql::RequireMatch,
@@ -707,7 +709,11 @@ pub(crate) fn insert(
     for r in records {
         let d =
             doc::validate_user(ctx.bind(&r.doc)?, &ctx.engine.cfg.doc_limits).map_err(doc_err)?;
-        let graph = prepare_graph(ctx, &r.graph)?;
+        let graph = r
+            .graph
+            .as_ref()
+            .map(|g| prepare_graph(ctx, g))
+            .transpose()?;
         let note = prepare_note(ctx, &r.note, r.origin.is_some())?;
         checked.push((d, note, graph));
     }
@@ -726,6 +732,7 @@ pub(crate) fn insert(
             doc: d,
             note,
             graph,
+            no_auto: r.no_auto,
             binary,
             origin: r.origin.clone(),
             require: r.require,
@@ -739,26 +746,29 @@ pub(crate) fn insert(
     let mut labels: Vec<Option<String>> = Vec::new();
     let mut vectors = Vec::new();
     let mut unmatched_records = 0usize;
+    let mut generated_records = 0usize;
     let mut changes = Vec::new();
     for p in prepared {
         let id = crate::id::new_id();
         let anchor = graph::create_anchor(&tx, id, coll)?;
-        let delta = p
-            .graph
-            .0
-            .run_write(
-                &KvGraph { kv: &tx },
-                anchor,
-                id,
-                ctx.params,
-                &ctx.graph_limits(),
-            )
-            .map_err(|e| cypher_err(e, p.graph.1))?;
-        graph::apply(&tx, &delta)?;
-        if p.require.is_on() && delta.unmatched_matches > 0 {
-            return Err(DbError::new("4QL-GRAPH-REQUIRED", &[]));
+        if let Some((st, base)) = &p.graph {
+            let delta = st
+                .run_write(
+                    &KvGraph { kv: &tx },
+                    anchor,
+                    id,
+                    ctx.params,
+                    &ctx.graph_limits(),
+                )
+                .map_err(|e| cypher_err(e, *base))?;
+            graph::apply(&tx, &delta)?;
+            if p.require.is_on() && delta.unmatched_matches > 0 {
+                return Err(DbError::new("4QL-GRAPH-REQUIRED", &[]));
+            }
+            unmatched_records += usize::from(delta.unmatched_matches > 0);
+        } else {
+            generated_records += 1;
         }
-        unmatched_records += usize::from(delta.unmatched_matches > 0);
         let mut d = p.doc;
         d.insert("_id".into(), json!(id.to_string()));
         d.insert("_created".into(), json!(now));
@@ -782,6 +792,12 @@ pub(crate) fn insert(
             d.insert("_binary".into(), Value::Object(b.meta.doc.clone()));
             vecs.extend(b.passages.iter().map(indexed));
         }
+        let mode = match (&p.graph, p.no_auto) {
+            (None, _) => autograph::Mode::Auto,
+            (Some(_), false) => autograph::Mode::Complement,
+            (Some(_), true) => autograph::Mode::Off,
+        };
+        autograph::run(&tx, id, anchor, coll, &d, &p.note.text, mode)?;
         index_put(&tx, coll, id, &d)?;
         kv::json_put(&tx, RECORDS, &rec_key(coll, id), &d)?;
         if ctx.engine.cfg.guard.is_some() {
@@ -817,6 +833,12 @@ pub(crate) fn insert(
             &[("count", unmatched_records.to_string())],
         );
     }
+    if generated_records > 0 {
+        out.warn(
+            "4QL-GRAPH-GENERATED",
+            &[("count", generated_records.to_string())],
+        );
+    }
     out.ids = ids.iter().map(Uuid::to_string).collect();
     let labeled = labels.iter().any(Option::is_some);
     out.columns = if labeled {
@@ -834,6 +856,49 @@ pub(crate) fn insert(
         })
         .collect();
     Ok(out)
+}
+
+/// Recomputes the generated part of a record's graph after its document, note or graph changed
+/// (FR-105). A record stored without the marker (`_graph`) is left as it is.
+fn refresh_generated(
+    tx: &redb::WriteTransaction,
+    id: Uuid,
+    coll: &str,
+    d: &Map<String, Value>,
+    note: Option<&PreparedNote>,
+    graph_changed: bool,
+    no_auto: bool,
+) -> Result<(), DbError> {
+    let Some(anchor) = graph::anchor_of(tx, id)? else {
+        return Ok(());
+    };
+    let how = KvGraph { kv: tx }.node(anchor).and_then(|n| {
+        n.props
+            .get("_graph")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    let mode = if graph_changed {
+        if no_auto {
+            autograph::Mode::Off
+        } else {
+            autograph::Mode::Complement
+        }
+    } else {
+        match how.as_deref() {
+            Some("auto") => autograph::Mode::Auto,
+            Some("user+auto") => autograph::Mode::Complement,
+            _ => return Ok(()),
+        }
+    };
+    let text = match note {
+        Some(n) => n.text.clone(),
+        None => tx
+            .get(NOTES, &id.into_bytes())?
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default(),
+    };
+    autograph::run(tx, id, anchor, coll, d, &text, mode)
 }
 
 /// The string under `title`, else under `name`, in a document.
@@ -1679,12 +1744,14 @@ pub(crate) fn update(
     let mut binary = None;
     let mut replace = None;
     let mut require_graph = crate::fql::RequireMatch::No;
+    let mut graph_no_auto = false;
     for a in actions {
         match a {
             UpdateAction::Note(t) => note = Some(prepare_note(ctx, t, false)?),
-            UpdateAction::Graph(t, req) => {
+            UpdateAction::Graph(t, req, no_auto) => {
                 graph_st = Some(prepare_graph(ctx, t)?);
                 require_graph = *req;
+                graph_no_auto = *no_auto;
             }
             UpdateAction::Binary(spec) if matched_total > 0 => {
                 binary = Some(prepare_binary(ctx, &mut io, 0, spec, level)?)
@@ -1752,15 +1819,19 @@ pub(crate) fn update(
             let old = d.clone();
             index_del(&tx, coll, *id, &old)?;
             let mut binary_changed = false;
+            let (mut doc_changed, mut graph_changed) = (false, false);
             for a in actions {
                 match a {
                     UpdateAction::Set(p, v) => {
+                        doc_changed = true;
                         doc::set_path(&mut d, p, ctx.bind(v)?).map_err(doc_err)?
                     }
                     UpdateAction::Unset(p) => {
+                        doc_changed = true;
                         doc::unset_path(&mut d, p);
                     }
                     UpdateAction::ReplaceDoc(_) => {
+                        doc_changed = true;
                         let system: Vec<(String, Value)> = d
                             .iter()
                             .filter(|(k, _)| k.starts_with('_'))
@@ -1778,6 +1849,7 @@ pub(crate) fn update(
                     }
                     UpdateAction::Graph(..) => {
                         if let Some((st, base)) = &graph_st {
+                            graph_changed = true;
                             let kept = graph::remove_owned(&tx, *id, graph::AnchorMode::Keep)?;
                             for _ in 0..kept {
                                 out.warn("GRAPH-ORPHAN-KEPT", &[]);
@@ -1827,6 +1899,17 @@ pub(crate) fn update(
                 .collect();
             doc::validate_user(Value::Object(user_part), &ctx.engine.cfg.doc_limits)
                 .map_err(doc_err)?;
+            if doc_changed || graph_changed || note.is_some() {
+                refresh_generated(
+                    &tx,
+                    *id,
+                    coll,
+                    &d,
+                    note.as_ref(),
+                    graph_changed,
+                    graph_no_auto,
+                )?;
+            }
             d.insert("_version".into(), json!(version + 1));
             d.insert("_updated".into(), json!(now));
             index_put(&tx, coll, *id, &d)?;

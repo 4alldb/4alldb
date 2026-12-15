@@ -27,7 +27,13 @@ type R<T> = Result<T, CypherError>;
 
 /// Labels and relationship types reserved for 4alldb (FR-61).
 const RESERVED_LABELS: [&str; 1] = ["Record"];
-const RESERVED_TYPES: [&str; 2] = ["HAS_BINARY", "OF_TYPE"];
+const RESERVED_TYPES: [&str; 5] = [
+    "HAS_BINARY",
+    "OF_TYPE",
+    "REFERS_TO",
+    "LINKS_TO",
+    "IN_LANGUAGE",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 enum Val {

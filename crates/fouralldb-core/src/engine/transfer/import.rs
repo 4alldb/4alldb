@@ -268,10 +268,11 @@ pub(crate) fn import(
                         arg: Arg::Lit(note),
                         offset: 0,
                     },
-                    graph: Text {
+                    graph: Some(Text {
                         arg: Arg::Lit(json!(text)),
                         offset: 0,
-                    },
+                    }),
+                    no_auto: false,
                     binary: r["binary"]["file"].as_str().map(|h| {
                         io.files.push(h.to_owned());
                         BinarySpec {
@@ -337,6 +338,7 @@ pub(crate) fn import(
                             offset: 0,
                         },
                         crate::fql::RequireMatch::No,
+                        false,
                     )],
                     None,
                 )?;

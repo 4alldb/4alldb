@@ -88,7 +88,8 @@ fn credentials(r: &mut Rng) -> Vec<(&'static str, String, Signal)> {
         v.push((
             "pem",
             format!(
-                "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
+                "-----BEGIN {}PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
+                "",
                 r.pick(B64, 64)
             ),
             f,

@@ -518,7 +518,18 @@ pub(crate) fn check_graph_write_guards(
         node_guard(*id, n)?;
     }
     let rel_guard = |id: u64, r: &RelData| -> Result<(), DbError> {
-        if r.rel_type == "HAS_BINARY" || r.rel_type == "OF_TYPE" {
+        // Generated relations (ADR-0041) are rewritten by the engine, never by a graph write.
+        let generated = r.props.get("_auto") == Some(&Value::Bool(true));
+        if generated
+            || [
+                "HAS_BINARY",
+                "OF_TYPE",
+                "REFERS_TO",
+                "LINKS_TO",
+                "IN_LANGUAGE",
+            ]
+            .contains(&r.rel_type.as_str())
+        {
             return Err(DbError::new(
                 "GRF-FORBIDDEN",
                 &[(

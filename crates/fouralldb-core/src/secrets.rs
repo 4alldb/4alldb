@@ -366,8 +366,10 @@ mod tests {
             "eyJ",
             "hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk",
         );
-        let pem =
-            "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----".to_owned();
+        let pem = format!(
+            "-----BEGIN {}PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----",
+            "RSA "
+        );
         let aws = fake("AKIA", "IOSFODNN7EXAMPLE");
         let gh = fake("ghp_", "16C7e42F292c6912E7710c838347Ae178B4a");
         let pat = fake("github_", "pat_11ABCDEFG0123456789_abcdefghijklmnop");

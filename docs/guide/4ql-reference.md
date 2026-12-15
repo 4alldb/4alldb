@@ -164,7 +164,7 @@ INSERT INTO <collection> <record> [, <record> ...]
 
 <record> = DOC <json|$param>
            NOTE <text|$$text$$|$param>
-           GRAPH <cypher|$$cypher$$|$param>
+           [GRAPH <cypher|$$cypher$$|$param> [REQUIRE MATCH] [NO AUTO]]
            [BINARY STREAM <file|$param> [COMPRESSION <level>]]
 ```
 
@@ -172,7 +172,7 @@ INSERT INTO <collection> <record> [, <record> ...]
 |---|---|---|
 | `DOC` | yes | Top-level JSON object, no `_` key, at most 16 MiB and 10 000 fields, nesting at most 64 levels |
 | `NOTE` | yes | UTF-8 text, 1 byte to 1 MiB; split into passages of ~200 words |
-| `GRAPH` | yes | Cypher text that references `self`; at most 10 000 nodes and relationships created per statement |
+| `GRAPH` | recommended | Cypher text that references `self`; at most 10 000 nodes and relationships created per statement. Without it the generated graph is stored (see below) |
 | `BINARY STREAM` | no | Local path read by the client and streamed to the server; `COMPRESSION` overrides the collection level for this file. `_binary.compression` records the level requested; a chunk that was already stored (same content) keeps the level it was first written with, and `_binary.stored_size`/`ratio` describe that stored chunk |
 
 Several records may follow one `INSERT`; the statement is atomic for all of them (all stored or none). Errors: `4QL-DOC-NOT-OBJECT`, `4QL-DOC-JSON`, `4QL-DOC-RESERVED-KEY`, `4QL-DOC-TOO-LARGE`, `4QL-DOC-LIMIT`, `4QL-NOTE-EMPTY`, `4QL-CYPHER-SYNTAX`, `4QL-CYPHER-NO-SELF`, `4QL-GRAPH-LIMIT`, `4QL-COLL-NOT-FOUND`, `4QL-PARAM-MISSING`, `4QL-VALUE`.
@@ -195,7 +195,19 @@ INSERT INTO books
   DOC $doc2 NOTE $note2 GRAPH $graph2;
 ```
 
-Minimum valid graph statement: `GRAPH $$ SET self:Book $$`. A statement that never mentions `self` is refused.
+A `GRAPH` you write must reference `self`, or the statement is refused. Without `GRAPH` the record still gets a graph (`4QL-GRAPH-GENERATED` warns, so you can add one). A one-line `GRAPH $$ SET self:Book $$` is the smallest explicit statement.
+
+**Generated graph (FR-103..FR-105).** Stored in the same transaction, from the record alone, so it exists from the first record of a collection. At most 16 relations per record:
+
+| Source | Result |
+|---|---|
+| the collection name | label on `self` (only when you set no label) |
+| a DOC string, or list item, that is the ID of an existing record | `(self)-[:REFERS_TO {field}]->(that record)` |
+| a list of 1–20 short texts, or a short text in a field such as `author`/`autor`, `category`/`categoria`, `city`/`cidade`, `publisher`/`editora` | `(self)-[:HAS_<FIELD>]->(:Entity {key, path})`, the key without accents or case |
+| an `http(s)` URL (without credentials) | `(self)-[:LINKS_TO]->(:Domain {host})` |
+| the language of the note, when clear | `(self)-[:IN_LANGUAGE]->(:Language {code})` |
+
+A field or value the secret guard flags (credential names, tokens, keys, card numbers) never becomes a node. With a `GRAPH` part the generated part only complements it: whatever you already linked or labelled is not repeated, and `NO AUTO` after the `GRAPH` text turns it off. The anchor keeps `_graph` (`auto`, `user+auto`, `user`) and `_graph_rules`. A change to the DOC, the note or the `GRAPH` recomputes the generated relations; they are protected from `GRAPH WRITE` (`GRF-FORBIDDEN`), and `REFERS_TO`, `LINKS_TO` and `IN_LANGUAGE` are reserved types.
 
 A `GRAPH` text may be followed by `REQUIRE MATCH` (in `INSERT` and `UPDATE ... GRAPH`): if a `MATCH` in it finds nothing the statement fails with `4QL-GRAPH-REQUIRED` and nothing is stored, instead of storing the record with the `4QL-GRAPH-NO-MATCH` warning.
 
@@ -686,7 +698,7 @@ Every response carries, at every level:
 
 Text and JSON carry the same content (FR-50). Text output follows the language for numbers and dates: `1,234.5` in en-US, `1.234,5` in pt-BR. Integers with fewer than five digits are not grouped (a year reads `1984`, never `1.984`); decimals and larger integers are. JSON always uses neutral forms: JSON numbers (dot as decimal separator) and RFC 3339 timestamps in UTC (FR-62).
 
-Never translated (FR-61): 4QL keywords, error codes, JSON field names, reserved document keys, graph labels and relationship types created by 4alldb (`Record`, `Binary`, `MediaType`, `HAS_BINARY`, `OF_TYPE`).
+Never translated (FR-61): 4QL keywords, error codes, JSON field names, reserved document keys, graph labels and relationship types created by 4alldb (`Record`, `Binary`, `MediaType`, `Entity`, `Domain`, `Language`, `HAS_BINARY`, `OF_TYPE`, `REFERS_TO`, `LINKS_TO`, `IN_LANGUAGE`, `HAS_<FIELD>`).
 
 A message missing in the selected catalog falls back to en-US and logs a warning; it never fails the statement (FR-63).
 
@@ -740,6 +752,7 @@ Every error carries `code`, `message`, `line`, `column`, `fragment` and `hint` (
 | `GRF-*` | graph write protection: `GRF-FORBIDDEN` |
 | `4QL-GRAPH-REQUIRED` | the `GRAPH` text ended with `REQUIRE MATCH` and a `MATCH` in it found nothing; nothing was stored (`INSERT`) or changed (`UPDATE ... GRAPH`) |
 | `4QL-HINT-INDEX` (warning) | a `FIND` on a collection with 1 000 or more records filtered by a field without an index and scanned them all; `CREATE INDEX ON collection (path)` would help |
+| `4QL-GRAPH-GENERATED` (warning) | an `INSERT` record had no `GRAPH` part, so the generated graph was stored (`count` = records). Add a `GRAPH` to say more |
 | `4QL-GRAPH-NO-MATCH` (warning) | a `MATCH` in the `GRAPH` of an `INSERT` or `UPDATE` found nothing, so the relationships that depend on it were not created; the record is still stored. Check labels and properties of the target nodes (`count` = records affected) |
 | `4QL-NOTE-TOO-LARGE` | the note is larger than the limit in **bytes** (accented letters use 2 or more); `limit` and `size` are in the message |
 | `VEC-*` | vectors: `VEC-STALE-MODEL` (warning) |

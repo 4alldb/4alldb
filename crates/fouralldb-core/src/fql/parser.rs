@@ -139,6 +139,15 @@ impl P<'_> {
         }
     }
 
+    fn no_auto(&mut self) -> R<bool> {
+        if self.eat_kw("NO") {
+            self.kw("AUTO")?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     fn prev_is_dot(&self) -> bool {
         matches!(
             self.prev(),
@@ -974,6 +983,7 @@ impl P<'_> {
         let start = self.here();
         let (mut doc, mut note, mut graph, mut binary) = (None, None, None, None);
         let mut require = RequireMatch::No;
+        let mut no_auto = false;
         loop {
             if self.eat_kw("DOC") {
                 doc = Some(self.json_or_param()?);
@@ -982,6 +992,7 @@ impl P<'_> {
             } else if self.eat_kw("GRAPH") {
                 graph = Some(self.text()?);
                 require = self.require_match()?;
+                no_auto = self.no_auto()?;
             } else if self.eat_kw("BINARY") {
                 self.kw("STREAM")?;
                 let source = self.text_arg()?;
@@ -1006,11 +1017,11 @@ impl P<'_> {
         };
         let doc = doc.ok_or_else(|| missing("DOC"))?;
         let note = note.ok_or_else(|| missing("NOTE"))?;
-        let graph = graph.ok_or_else(|| missing("GRAPH"))?;
         Ok(RecordParts {
             doc,
             note,
             graph,
+            no_auto,
             binary,
             require,
             origin: None,
@@ -1220,7 +1231,8 @@ impl P<'_> {
         }
         if self.eat_kw("GRAPH") {
             let text = self.text()?;
-            return Ok(UpdateAction::Graph(text, self.require_match()?));
+            let require = self.require_match()?;
+            return Ok(UpdateAction::Graph(text, require, self.no_auto()?));
         }
         if self.eat_kw("BINARY") {
             self.kw("STREAM")?;

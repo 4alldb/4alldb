@@ -2,6 +2,7 @@
 //! The 4alldb engine: executes 4QL statements over redb, the blob store and the vector index.
 
 mod admin;
+mod autograph;
 mod ext;
 mod features;
 mod group_commit;

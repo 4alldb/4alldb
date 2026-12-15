@@ -286,6 +286,8 @@
 "err.4QL-SCOPE-STREAM" = "BINARY STREAM is not allowed in a multi-collection {statement}."
 "summary.dry_run" = "Dry run: {count} record(s) matched. Nothing changed; add EXPECT to apply."
 
+"err.4QL-GRAPH-GENERATED" = "{count} record(s) had no GRAPH part: the generated graph was stored."
+"hint.4QL-GRAPH-GENERATED" = "Add a GRAPH part to say more (SET self:Label, MERGE, CREATE); the generated part then only complements it. NO AUTO turns it off."
 "err.4QL-GRAPH-NO-MATCH" = "{count} record(s): a MATCH in the graph found nothing, so its relationships were not created. Check the target nodes (labels and properties)."
 "err.VEC-STALE-MODEL" = "{collection}: {count} passage(s) use an older embedding model and were excluded from NOTE NEAR. Run REINDEX to rebuild."
 "err.GRF-FORBIDDEN" = "{detail}."

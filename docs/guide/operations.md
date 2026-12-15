@@ -83,6 +83,9 @@ The restore verifies every file against `MANIFEST.json` (BLAKE3) before copying.
 
 **Data format.** The current format is 3 (evidence and derived-layer tables, ADR-0044). A data directory or backup in an older format is refused with `SRV-FORMAT-OLDER` and is never modified; there is no migration: run `EXPORT` with the version that wrote it and `IMPORT` into a new data directory. A newer format is refused with `SRV-FORMAT-NEWER`.
 
+## Derived layer
+`derive = "suggest"` (default), `"auto"` or `"off"`. Every record write queues one row in `dv_queue` in its own transaction and the server consumes the queue every 250 ms, so a failure in the derived layer never fails a write. In `auto` mode a collection that has doubled in size is re-examined and the rules that qualify mature into the generated graph of later records; `DISCOVER` shows them and `STATS` shows `derive_pending` and `derive_done`. The derived layer is a cache: it never enters `EXPORT` and an `IMPORT` rebuilds it.
+
 ## Evidence key
 With `evidence = "enforce"` (the default) the first start creates `<data_dir>/evidence/checkpoint.key`: the 32-byte seed of the ML-DSA-65 key that signs checkpoints, in hexadecimal, mode 0600. It is **not** in `db.redb` and `BACKUP` does not copy it, so a backup alone cannot forge a checkpoint. Keep a copy of the key somewhere else: after a restore on another machine without it, a new key is made, and bundles signed by the old one still verify with the old public key. Publish the public key (`EVIDENCE STATUS`, `extra.evidence.public_key`) where your readers trust it; a bundle is only as good as the key it is checked against.
 

@@ -433,6 +433,8 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
         | Stmt::Find(_)
         | Stmt::Get { .. }
         | Stmt::Evidence(_)
+        | Stmt::Discover { .. }
+        | Stmt::Related { .. }
         | Stmt::ProveRecord { .. }
         | Stmt::ProveAbsence { .. }
         | Stmt::ProveFind { .. }

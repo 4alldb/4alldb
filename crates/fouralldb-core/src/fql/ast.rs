@@ -538,6 +538,18 @@ pub enum Stmt {
     Stats,
     /// `EVIDENCE STATUS | CHECKPOINT | CHECK [collection]` (ADR-0034).
     Evidence(EvidenceCmd),
+    /// `DISCOVER [ON c] [KIND k] [TOP n]`: what the data says about itself (FR-109).
+    Discover {
+        collection: Option<String>,
+        kind: Option<String>,
+        top: Option<Arg>,
+    },
+    /// `RELATED TO c ID x [TOP n]`: records that share rare entities with one record (FR-110).
+    Related {
+        collection: String,
+        id: Arg,
+        top: Option<Arg>,
+    },
     /// `PROVE RECORD FROM c ID x [WITH PAYLOAD]`.
     ProveRecord {
         collection: String,
@@ -620,6 +632,8 @@ impl Stmt {
             Stmt::Help { .. } => "HELP",
             Stmt::Stats => "STATS",
             Stmt::Evidence(_) => "EVIDENCE",
+            Stmt::Discover { .. } => "DISCOVER",
+            Stmt::Related { .. } => "RELATED",
             Stmt::ProveRecord { .. } | Stmt::ProveAbsence { .. } | Stmt::ProveFind { .. } => {
                 "PROVE"
             }

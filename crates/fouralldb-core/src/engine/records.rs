@@ -797,7 +797,12 @@ pub(crate) fn insert(
             (Some(_), false) => autograph::Mode::Complement,
             (Some(_), true) => autograph::Mode::Off,
         };
-        autograph::run(&tx, id, anchor, coll, &d, &p.note.text, mode)?;
+        let promoted = super::discover::promoted_paths(&tx, ctx.engine, coll);
+        let opts = autograph::Opts {
+            mode,
+            promoted: &promoted,
+        };
+        autograph::run(&tx, id, anchor, coll, &d, &p.note.text, &opts)?;
         index_put(&tx, coll, id, &d)?;
         kv::json_put(&tx, RECORDS, &rec_key(coll, id), &d)?;
         if ctx.engine.cfg.guard.is_some() {
@@ -868,8 +873,9 @@ fn refresh_generated(
     coll: &str,
     d: &Map<String, Value>,
     note: Option<&PreparedNote>,
-    graph_changed: bool,
-    no_auto: bool,
+    // `Some(no_auto)` when the GRAPH part was replaced by this statement.
+    graph_part: Option<bool>,
+    e: &super::Engine,
 ) -> Result<(), DbError> {
     let Some(anchor) = graph::anchor_of(tx, id)? else {
         return Ok(());
@@ -880,7 +886,7 @@ fn refresh_generated(
             .and_then(Value::as_str)
             .map(str::to_owned)
     });
-    let mode = if graph_changed {
+    let mode = if let Some(no_auto) = graph_part {
         if no_auto {
             autograph::Mode::Off
         } else {
@@ -900,11 +906,16 @@ fn refresh_generated(
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default(),
     };
-    autograph::run(tx, id, anchor, coll, d, &text, mode)
+    let promoted = super::discover::promoted_paths(tx, e, coll);
+    let opts = autograph::Opts {
+        mode,
+        promoted: &promoted,
+    };
+    autograph::run(tx, id, anchor, coll, d, &text, &opts)
 }
 
 /// The string under `title`, else under `name`, in a document.
-fn label_of(d: &Map<String, Value>) -> Option<String> {
+pub(crate) fn label_of(d: &Map<String, Value>) -> Option<String> {
     ["title", "name"]
         .iter()
         .find_map(|k| d.get(*k).and_then(Value::as_str))
@@ -1908,8 +1919,8 @@ pub(crate) fn update(
                     coll,
                     &d,
                     note.as_ref(),
-                    graph_changed,
-                    graph_no_auto,
+                    graph_changed.then_some(graph_no_auto),
+                    ctx.engine,
                 )?;
             }
             d.insert("_version".into(), json!(version + 1));

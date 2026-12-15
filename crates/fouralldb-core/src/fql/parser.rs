@@ -637,6 +637,53 @@ impl P<'_> {
         if self.eat_kw("STATS") {
             return Ok(Stmt::Stats);
         }
+        if self.eat_kw("DISCOVER") {
+            let collection = if self.eat_kw("ON") {
+                Some(self.coll_name("collection name")?)
+            } else {
+                None
+            };
+            let kind = if self.eat_kw("KIND") {
+                match self.peek() {
+                    Some(Token {
+                        tok: Tok::Ident(s), ..
+                    }) => {
+                        let k = s.to_ascii_lowercase();
+                        self.pos += 1;
+                        Some(k)
+                    }
+                    _ => return self.fail("a kind such as entity or dependency"),
+                }
+            } else {
+                None
+            };
+            let top = if self.eat_kw("TOP") {
+                Some(self.int_arg()?)
+            } else {
+                None
+            };
+            return Ok(Stmt::Discover {
+                collection,
+                kind,
+                top,
+            });
+        }
+        if self.eat_kw("RELATED") {
+            self.kw("TO")?;
+            let collection = self.coll_name("collection name")?;
+            self.kw("ID")?;
+            let id = self.text_arg()?;
+            let top = if self.eat_kw("TOP") {
+                Some(self.int_arg()?)
+            } else {
+                None
+            };
+            return Ok(Stmt::Related {
+                collection,
+                id,
+                top,
+            });
+        }
         if self.eat_kw("EVIDENCE") {
             let cmd = if self.eat_kw("STATUS") {
                 EvidenceCmd::Status

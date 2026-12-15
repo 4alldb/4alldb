@@ -41,6 +41,7 @@ Version 1 — 2026-12-09.
 27. [Client commands](#27-client-commands)
 28. [Statement index](#28-statement-index)
 29. [Evidence](#29-evidence)
+30. [Discovery](#30-discovery)
 
 Statements are grouped by the object they act on. Every statement lists its syntax, its semantics, its privileges, its error codes and at least one runnable example.
 
@@ -754,6 +755,7 @@ Every error carries `code`, `message`, `line`, `column`, `fragment` and `hint` (
 | `4QL-GRAPH-REQUIRED` | the `GRAPH` text ended with `REQUIRE MATCH` and a `MATCH` in it found nothing; nothing was stored (`INSERT`) or changed (`UPDATE ... GRAPH`) |
 | `4QL-HINT-INDEX` (warning) | a `FIND` on a collection with 1 000 or more records filtered by a field without an index and scanned them all; `CREATE INDEX ON collection (path)` would help |
 | `4QL-GRAPH-GENERATED` (warning) | an `INSERT` record had no `GRAPH` part, so the generated graph was stored (`count` = records). Add a `GRAPH` to say more |
+| `DRV-DISABLED`, `DRV-SAMPLE-SMALL` (warning), `DRV-SAMPLED` (warning) | the derived layer is off; too few records to activate a rule; the pass read only the first records (section 30) |
 | `EVD-DISABLED`, `EVD-NOT-FOUND`, `EVD-NOT-ENROLLED`, `EVD-TOMBSTONED`, `EVD-NOT-TOMBSTONED`, `EVD-SCOPE`, `EVD-PROOF-TOO-LARGE`, `EVD-KEY-IO`, `EVD-TREE-CORRUPT`, `EVD-HASH-MISMATCH` | evidence is off, the record is missing, has no leaf, was deleted or is not deleted, the `PROVE FIND` scope or size is not allowed, the key file cannot be used, the log or a record disagrees with its leaf (section 29) |
 | `4QL-GRAPH-NO-MATCH` (warning) | a `MATCH` in the `GRAPH` of an `INSERT` or `UPDATE` found nothing, so the relationships that depend on it were not created; the record is still stored. Check labels and properties of the target nodes (`count` = records affected) |
 | `4QL-NOTE-TOO-LARGE` | the note is larger than the limit in **bytes** (accented letters use 2 or more); `limit` and `size` are in the message |
@@ -900,6 +902,39 @@ PROVE RECORD FROM books ID '018f...' WITH PAYLOAD;
 
 Errors: `EVD-DISABLED`, `EVD-NOT-FOUND`, `EVD-NOT-ENROLLED`, `EVD-TOMBSTONED`, `EVD-NOT-TOMBSTONED`, `EVD-SCOPE`, `EVD-PROOF-TOO-LARGE`, `EVD-KEY-IO`, `EVD-TREE-CORRUPT`, `EVD-HASH-MISMATCH`.
 
+## 30. Discovery
+
+The engine reads what a collection says about itself and reports it (ADR-0040, ADR-0043). It is statistics only: no model, no network, nothing written to a record, to the user's graph or to the evidence log. `derive = off` turns it off (`DRV-DISABLED`).
+
+```
+DISCOVER [ON <collection>] [KIND <kind>] [TOP <n>]
+RELATED TO <collection> ID <id|$param> [TOP <n>]
+```
+
+| `kind` | What it says |
+|---|---|
+| `entity` | a short-text field whose values repeat across records: each value can link records (a node). `state` is `active` or `candidate` |
+| `property` | few distinct values and one covers over 20% of the records: an attribute to filter on, not a node |
+| `identifier` | nearly every value is unique: index it |
+| `date` | the values are dates |
+| `reference` | the values are record IDs |
+| `text` | long text: it belongs in the `NOTE` |
+| `dependency` | `A -> B`: the value of A fixes the value of B in at least 99% of the records |
+| `cooccurrence` | `a ~ b`: two values appear together far more than chance (normalized PMI of at least 0.5, in 5 records or more) |
+
+Each row carries `collection`, `kind`, `subject`, `score`, `support`, `state`, `method`, `method_version`, `as_of` (records read) and `explanation` in the session language; everything but `explanation` is the same in en-US and pt-BR. Rows come in a fixed order, so the same data gives the same report.
+
+**Rules.** An `entity` is `active` when the lower bound of the 95% Wilson interval of its repeat rate is at least 0.30, no value covers over 20% of the records (a hub) and the collection has at least 30 records. Once active it is kept until the upper bound falls below 0.20. A smaller collection gets `candidate` rows and the warning `DRV-SAMPLE-SMALL`. A field named like a credential, or whose values look like one (ADR-0042), is never read into a row. One pass reads at most 50 000 records (`DRV-SAMPLED`).
+
+**What an active rule does.** With `derive = "auto"`, every later record writes its short values of that field as `Entity` nodes of the generated graph (ADR-0041), so the graph learns the shape of the data without a `GRAPH` part. The engine re-evaluates a collection whenever its size has doubled, so the cost per write is constant. With `suggest` (the default) nothing changes until you act on the report.
+
+`RELATED TO` lists the records that share entities with one record, nearest first. A shared node weighs `ln(1 + records / records linked to it)`, so a rare entity counts more than a common one; a direct reference counts 1. Each row says what it shares (`via`). Entities linked to over 2 000 records are ignored.
+
+```sql
+DISCOVER ON books KIND dependency;
+RELATED TO books ID '018f...' TOP 5;
+```
+
 ## 28. Statement index
 
 | Statement | Group | Role | Section |
@@ -942,6 +977,8 @@ Errors: `EVD-DISABLED`, `EVD-NOT-FOUND`, `EVD-NOT-ENROLLED`, `EVD-TOMBSTONED`, `
 | `PROVE RECORD` | evidence | read | 29 |
 | `PROVE ABSENCE RECORD` | evidence | read | 29 |
 | `PROVE FIND` | evidence | read | 29 |
+| `DISCOVER` | discovery | read | 30 |
+| `RELATED TO` | discovery | read | 30 |
 | `REINDEX` | administration | admin | 18 |
 | `COMPACT` | administration | admin | 18 |
 | `BACKUP TO` | administration | admin | 18 |

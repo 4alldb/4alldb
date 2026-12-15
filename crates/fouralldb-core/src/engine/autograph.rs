@@ -69,6 +69,12 @@ pub(crate) enum Mode {
     Off,
 }
 
+/// How to generate: the mode, and the extra entity fields that matured rules name.
+pub(crate) struct Opts<'a> {
+    pub mode: Mode,
+    pub promoted: &'a HashSet<String>,
+}
+
 /// A generated element.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Item {
@@ -151,6 +157,7 @@ pub(crate) fn plan(
     declared: &Declared,
     anchor_of: &dyn Fn(Uuid) -> Option<u64>,
     me: Uuid,
+    promoted: &HashSet<String>,
 ) -> Vec<Item> {
     let mut out = Vec::new();
     if !declared.has_label {
@@ -179,7 +186,7 @@ pub(crate) fn plan(
         if is_list && values.len() != v.as_array().map_or(0, Vec::len) {
             continue;
         }
-        let named = ENTITY_FIELDS.contains(&crate::embed::fold(k).as_str());
+        let named = ENTITY_FIELDS.contains(&crate::embed::fold(k).as_str()) || promoted.contains(k);
         for s in values {
             if out.len() >= MAX_ITEMS {
                 break;
@@ -349,8 +356,9 @@ pub(crate) fn run(
     coll: &str,
     doc: &Map<String, Value>,
     note: &str,
-    mode: Mode,
+    opts: &Opts<'_>,
 ) -> Result<(), DbError> {
+    let (mode, promoted) = (opts.mode, opts.promoted);
     clear(tx, rec, anchor)?;
     if mode != Mode::Off {
         let declared = declared_of(tx, anchor);
@@ -360,7 +368,7 @@ pub(crate) fn run(
                 .flatten()
                 .and_then(|_| graph::anchor_of(tx, id).ok().flatten())
         };
-        for item in plan(coll, doc, note, &declared, &exists, rec) {
+        for item in plan(coll, doc, note, &declared, &exists, rec, promoted) {
             match item {
                 Item::Label(l) => {
                     let g = KvGraph { kv: tx };
@@ -432,7 +440,15 @@ mod tests {
     }
 
     fn items(doc: Value, note: &str, declared: &Declared) -> Vec<Item> {
-        plan("books", &obj(doc), note, declared, &|_| None, Uuid::nil())
+        plan(
+            "books",
+            &obj(doc),
+            note,
+            declared,
+            &|_| None,
+            Uuid::nil(),
+            &HashSet::new(),
+        )
     }
 
     // @id TEST-UNIT-autog-020 @fr FR-103 @type UNIT

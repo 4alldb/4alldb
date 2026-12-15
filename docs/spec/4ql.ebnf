@@ -14,7 +14,7 @@ core_statement  = create_collection | alter_collection | drop_collection | show_
                 | alter_user
                 | create_token | revoke_token | show_tokens
                 | set_session | help | stats | reindex | compact | backup
-                | evidence_stmt | prove_stmt ;
+                | evidence_stmt | prove_stmt | discover_stmt | related_stmt ;
 
 (* Collections and indexes *)
 create_collection = "CREATE" , "COLLECTION" , [ "IF" , "NOT" , "EXISTS" ] , ident , [ compression ] ;
@@ -29,6 +29,8 @@ show_indexes      = "SHOW" , "INDEXES" , "ON" , ident ;
 compression       = "COMPRESSION" , ( "none" | "fast" | "balanced" | "high" | "ultra" ) ;
 
 (* Records *)
+discover_stmt    = "DISCOVER" , [ "ON" , ident ] , [ "KIND" , ident ] , [ "TOP" , int_or_param ] ;     (* FR-109 *)
+related_stmt     = "RELATED" , "TO" , ident , "ID" , text_or_param , [ "TOP" , int_or_param ] ;        (* FR-110 *)
 evidence_stmt    = "EVIDENCE" , ( "STATUS" | "CHECKPOINT" | ( "CHECK" , [ ident ] ) ) ;     (* ADR-0034 *)
 prove_stmt       = "PROVE" , ( ( "RECORD" , "FROM" , ident , "ID" , text_or_param , [ "WITH" , "PAYLOAD" ] )
                               | ( "ABSENCE" , "RECORD" , "FROM" , ident , "ID" , text_or_param )

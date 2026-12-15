@@ -4,6 +4,7 @@
 mod admin;
 mod autograph;
 mod derive;
+mod discover;
 mod evidence;
 mod ext;
 mod features;
@@ -629,6 +630,35 @@ impl Engine {
                 id,
                 ret,
             } => records::get(ctx, collection, id, ret),
+            Stmt::Discover {
+                collection,
+                kind,
+                top,
+            } => {
+                let lang = session.lang(stmt.options.language.as_deref());
+                let top = top
+                    .as_ref()
+                    .map(|a| ctx.bind_u64(a))
+                    .transpose()?
+                    .map_or(100, |n| (n as usize).min(1000));
+                discover::discover(ctx, lang, collection.as_deref(), kind.as_deref(), top)
+            }
+            Stmt::Related {
+                collection,
+                id,
+                top,
+            } => {
+                let lang = session.lang(stmt.options.language.as_deref());
+                let top = top
+                    .as_ref()
+                    .map(|a| ctx.bind_u64(a))
+                    .transpose()?
+                    .map_or(10, |n| (n as usize).min(100));
+                let s = ctx.bind_str(id)?;
+                let uid = crate::id::parse_id(&s)
+                    .ok_or_else(|| DbError::new("4QL-ID-INVALID", &[("name", s)]))?;
+                discover::related(ctx, lang, collection, uid, top)
+            }
             Stmt::Evidence(cmd) => evidence::run(ctx, cmd),
             Stmt::ProveRecord {
                 collection,
@@ -760,6 +790,8 @@ fn required_role(s: &crate::fql::Stmt) -> Role {
         | ShowIndexes { .. }
         | Help { .. }
         | Stats
+        | Discover { .. }
+        | Related { .. }
         | ProveRecord { .. }
         | ProveAbsence { .. }
         | ProveFind { .. }

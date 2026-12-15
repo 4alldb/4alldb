@@ -61,16 +61,21 @@ impl Engine {
     pub fn derive_step(&self, max: usize) -> Result<usize, DbError> {
         let _guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
         let tx = self.db.begin_write().map_err(kv::storage)?;
-        let batch: Vec<Vec<u8>> = tx
-            .scan(DV_QUEUE, &[])?
-            .into_iter()
-            .take(max)
-            .map(|(k, _)| k)
-            .collect();
+        let rows: Vec<(Vec<u8>, Vec<u8>)> = tx.scan(DV_QUEUE, &[])?.into_iter().take(max).collect();
+        let batch: Vec<Vec<u8>> = rows.iter().map(|(k, _)| k.clone()).collect();
         if batch.is_empty() {
             return Ok(0);
         }
-        // The derived methods run on each row here, before it leaves the queue.
+        // A collection that has doubled since its last pass gets its rules re-evaluated (auto mode).
+        let touched: std::collections::BTreeSet<String> = rows
+            .iter()
+            .filter_map(|(_, v)| serde_json::from_slice::<serde_json::Value>(v).ok())
+            .filter(|v| v["op"] != "delete")
+            .filter_map(|v| v["coll"].as_str().map(str::to_owned))
+            .collect();
+        for coll in &touched {
+            super::discover::mature(&tx, self, coll)?;
+        }
         for k in &batch {
             kv::del(&tx, DV_QUEUE, k)?;
         }

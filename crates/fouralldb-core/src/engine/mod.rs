@@ -5,6 +5,7 @@ mod admin;
 mod autograph;
 mod derive;
 mod discover;
+mod discover_graph;
 mod evidence;
 mod ext;
 mod features;

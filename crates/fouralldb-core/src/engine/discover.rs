@@ -34,7 +34,7 @@ const MAX_ITEMS: usize = 12;
 const MAX_PAIRS: usize = 20_000;
 
 /// The kinds a report may hold, in the order they are listed.
-pub(crate) const KINDS: [&str; 8] = [
+pub(crate) const KINDS: [&str; 11] = [
     "entity",
     "identifier",
     "property",
@@ -43,6 +43,9 @@ pub(crate) const KINDS: [&str; 8] = [
     "text",
     "dependency",
     "cooccurrence",
+    "community",
+    "hotspot",
+    "link",
 ];
 
 fn wilson(k: f64, n: f64) -> (f64, f64) {
@@ -565,7 +568,13 @@ pub(crate) fn discover(
     let mut rows = Vec::new();
     let mut small = Vec::new();
     for name in &names {
-        let r = evaluate(&rtx, name)?;
+        let mut r = evaluate(&rtx, name)?;
+        if kind.is_none_or(|k| matches!(k, "community" | "hotspot" | "link")) {
+            let mut ids = record_ids(&rtx, name)?;
+            ids.truncate(MAX_SCAN);
+            r.insights
+                .extend(super::discover_graph::insights(&rtx, name, &ids)?);
+        }
         if r.small {
             small.push(format!("{name} ({})", r.n));
         }

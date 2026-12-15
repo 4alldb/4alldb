@@ -921,6 +921,11 @@ RELATED TO <collection> ID <id|$param> [TOP <n>]
 | `text` | long text: it belongs in the `NOTE` |
 | `dependency` | `A -> B`: the value of A fixes the value of B in at least 99% of the records |
 | `cooccurrence` | `a ~ b`: two values appear together far more than chance (normalized PMI of at least 0.5, in 5 records or more) |
+| `community` | records that hold together by the entities they share (label propagation), named by up to three of them; `score` is the share of their ties that stays inside |
+| `hotspot` | the three most connected records (PageRank) |
+| `link` | pairs that share no entity but at least three neighbours (Adamic-Adar) |
+
+The last three read the shape of the graph: two records are tied by each entity they share, rarer ones weighing more, and each record keeps its 32 strongest ties. They need 30 records.
 
 Each row carries `collection`, `kind`, `subject`, `score`, `support`, `state`, `method`, `method_version`, `as_of` (records read) and `explanation` in the session language; everything but `explanation` is the same in en-US and pt-BR. Rows come in a fixed order, so the same data gives the same report.
 

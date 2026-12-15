@@ -32,7 +32,8 @@ fn insert_stores_document_note_vectors_and_graph_with_system_keys() {
     assert_eq!(rec["id"], json!(id));
     let doc = &rec["doc"];
     assert_eq!(doc["title"], json!("Dune"));
-    assert_eq!(doc["_id"], json!(id));
+    // Por quê: o solicitante pediu que D não repita o ID (ADR-0030); o `id` da linha o identifica.
+    assert!(doc.get("_id").is_none());
     assert_eq!(doc["_version"], json!(1));
     assert_eq!(doc["_created"], doc["_updated"]);
     assert!(doc["_created"].as_str().unwrap().ends_with('Z'));
@@ -342,7 +343,8 @@ fn update_document_fields_bumps_version_and_timestamp() {
     let replaced = db.run(&format!("GET FROM books ID '{id}'")).rows[0]["doc"].clone();
     assert_eq!(replaced["only"], json!(true));
     assert!(replaced.get("year").is_none());
-    assert_eq!(replaced["_id"], json!(id));
+    // Por quê: o solicitante pediu que D não repita o ID (ADR-0030); o `id` da linha o identifica.
+    assert!(replaced.get("_id").is_none());
     assert_eq!(replaced["_version"], json!(3));
 }
 
@@ -1572,4 +1574,43 @@ fn insert_rejects_a_note_with_no_letter_or_digit_and_stores_nothing() {
         assert_eq!(o.unwrap_err().code, "4QL-NOTE-EMPTY", "note {bad:?}");
     }
     assert_eq!(footprint(&mut db), before);
+}
+
+// @fr FR-07 @fr FR-17 @adr 0030: the row's `id` identifies the record; D and G do not repeat it.
+#[test]
+fn record_output_does_not_repeat_the_id_inside_doc_or_graph() {
+    let mut db = TestDb::new();
+    db.books();
+    let id = db.run(DUNE).ids[0].clone();
+    for q in [
+        format!("GET FROM books ID '{id}' VERBOSITY full"),
+        format!("GET FROM books ID '{id}'"),
+        "FIND IN books RETURN DOC, GRAPH".to_owned(),
+        "FIND IN * VERBOSITY full".to_owned(),
+    ] {
+        let out = serde_json::to_string(&db.run(&q).rows).unwrap();
+        assert!(!out.contains("\"_id\""), "{q}: {out}");
+    }
+    // Still stored: explicit path and graph matching by anchor keep working.
+    let o = db.run(&format!("GET FROM books ID '{id}' RETURN DOC._id"));
+    assert_eq!(o.rows[0]["DOC._id"], json!(id));
+    let o = db.run(&format!(
+        "CYPHER $$MATCH (r:Record {{_id: '{id}'}}) RETURN r.collection AS c$$"
+    ));
+    assert_eq!(o.rows[0]["c"], json!("books"));
+}
+
+// @fr FR-17 @adr 0030: only the anchor's `_id` is redundant; a user node keeps its own.
+#[test]
+fn record_output_keeps_the_id_property_of_a_user_node() {
+    let mut db = TestDb::new();
+    db.books();
+    let id = db
+        .run("INSERT INTO books DOC {} NOTE 'n' GRAPH $$CREATE (self)-[:BY]->(:Author {_id: 'auth-17'})$$")
+        .ids[0]
+        .clone();
+    let out = db.run(&format!("GET FROM books ID '{id}' VERBOSITY full"));
+    let graph = serde_json::to_string(&out.rows[0]["graph"]).unwrap();
+    assert!(graph.contains("\"_id\":\"auth-17\""), "{graph}");
+    assert!(!graph.contains(&id), "{graph}");
 }

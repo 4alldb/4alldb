@@ -288,13 +288,13 @@ async fn accept_loop(
     let mut conns = tokio::task::JoinSet::new();
     let mut save_tick = tokio::time::interval(Duration::from_secs(300));
     save_tick.tick().await;
-    let http_listener = http.as_ref().map(|(l, _)| l);
+    let (http_listener, http_state) = http.unzip();
     loop {
         tokio::select! {
             _ = stop.changed() => break,
             _ = save_tick.tick() => {
-                if let Some((_, state)) = &http {
-                    state.sweep();
+                if let Some(state) = &http_state {
+                    state.sweep().await;
                 }
                 let d = dbs.clone();
                 // OR-07: save the vector graphs of every open database at intervals.
@@ -304,10 +304,12 @@ async fn accept_loop(
                     Err(err) => tracing::warn!(error = %err, "periodic index save did not finish"),
                 }
             }
+            // A finished task stays in the set until joined.
+            Some(_) = conns.join_next() => {}
             (accepted, api) = async {
                 tokio::select! {
                     a = listener.accept() => (a, None),
-                    a = accept_on(http_listener) => (a, http.as_ref().map(|(_, s)| s.clone())),
+                    a = accept_on(http_listener.as_ref()) => (a, http_state.clone()),
                 }
             } => {
                 let Ok((tcp, peer)) = accepted else { continue };
@@ -335,7 +337,7 @@ async fn accept_loop(
             }
         }
     }
-    drop(listener);
+    drop((listener, http_listener));
     let grace = Duration::from_secs(cfg.shutdown_grace_secs);
     let _ = tokio::time::timeout(grace, async { while conns.join_next().await.is_some() {} }).await;
     conns.abort_all();
@@ -869,14 +871,8 @@ async fn run_query(
     let width = payload["width"].as_u64().map(|w| w.clamp(20, 500) as usize);
     let mut stmt = match parse_statement(c.dbs.as_ref(), &c.cfg, &text) {
         Ok(s) => s,
-        Err(e) => {
+        Err((e, echo)) => {
             let lang = c.lang(lang_opt.as_deref());
-            // An oversized statement is not echoed back.
-            let echo = if e.code == "SRV-STATEMENT-LIMIT" {
-                ""
-            } else {
-                &text
-            };
             c.error(id, &e, echo, lang, format).await;
             return None;
         }
@@ -1047,28 +1043,28 @@ async fn run_query(
 }
 
 /// Size limit and syntax: what every protocol checks before running a statement.
-pub(crate) fn parse_statement(
+/// An error comes with the text to echo back: none for an oversized statement.
+pub(crate) fn parse_statement<'a>(
     dbs: &dyn Host,
     cfg: &Config,
-    text: &str,
-) -> Result<fql::Statement, DbError> {
+    text: &'a str,
+) -> Result<fql::Statement, (DbError, &'a str)> {
     if text.len() > cfg.max_statement_bytes {
-        return Err(DbError::new(
-            "SRV-STATEMENT-LIMIT",
-            &[("limit", cfg.max_statement_bytes.to_string())],
-        ));
+        let limit = [("limit", cfg.max_statement_bytes.to_string())];
+        return Err((DbError::new("SRV-STATEMENT-LIMIT", &limit), ""));
     }
     dbs.parse(text).map_err(|e| {
         let mut args = e.args;
         if !args.iter().any(|(k, _)| k == "detail") {
             args.push(("detail".into(), e.detail.clone()));
         }
-        DbError {
+        let error = DbError {
             code: e.code,
             args,
             span: Some((e.offset, e.len)),
             detail: e.detail,
-        }
+        };
+        (error, text)
     })
 }
 

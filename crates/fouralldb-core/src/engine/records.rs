@@ -1239,6 +1239,12 @@ fn note_value(kv: &dyn Kv, id: Uuid) -> Result<Value, DbError> {
     Ok(json!({"text": text, "passages": passages}))
 }
 
+/// D as shown in a row: the row already carries the record ID (ADR-0030).
+fn shown_doc(d: &Map<String, Value>) -> Value {
+    let rest = d.iter().filter(|(k, _)| *k != "_id");
+    Value::Object(rest.map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
 /// Builds the output row of a record for the verbosity and projections (FR-49).
 fn row(
     kv: &dyn Kv,
@@ -1265,7 +1271,7 @@ fn row(
                         [one] => (*one).clone(),
                         many => Value::Array(many.iter().map(|v| (*v).clone()).collect()),
                     },
-                    Projection::Doc => Value::Object(d.clone()),
+                    Projection::Doc => shown_doc(d),
                     Projection::Note => note_value(kv, id)?["text"].take(),
                     Projection::NotePassages => note_value(kv, id)?["passages"].take(),
                     Projection::Graph => graph::describe_owned(kv, id)?,
@@ -1285,14 +1291,14 @@ fn row(
         }
         Verbosity::Brief => {
             r.insert("id".into(), json!(id.to_string()));
-            r.insert("doc".into(), Value::Object(d.clone()));
+            r.insert("doc".into(), shown_doc(d));
             if score.is_some() {
                 r.insert("score".into(), score_json);
             }
         }
         Verbosity::Full | Verbosity::Debug => {
             r.insert("id".into(), json!(id.to_string()));
-            r.insert("doc".into(), Value::Object(d.clone()));
+            r.insert("doc".into(), shown_doc(d));
             r.insert("note".into(), note_value(kv, id)?);
             r.insert("graph".into(), graph::describe_owned(kv, id)?);
             r.insert(

@@ -336,8 +336,11 @@ fn shell(
             lang,
             "cli.banner",
             &[
-                ("version", env!("CARGO_PKG_VERSION").into()),
                 ("server", server.clone()),
+                (
+                    "edition",
+                    c.server["edition"].as_str().unwrap_or("?").into()
+                ),
                 ("address", address.into()),
                 ("user", who.clone())
             ]

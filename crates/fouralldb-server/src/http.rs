@@ -19,7 +19,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -42,7 +42,26 @@ type Reply = Response<BoxBody<Bytes, std::io::Error>>;
 /// An upload nobody has consumed yet.
 struct Upload {
     user: String,
+    /// The `name` of the request; the statement must repeat it.
+    name: String,
     expires: Instant,
+}
+
+fn remove(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path) {
+        tracing::warn!(error = %e, "removing an upload failed");
+    }
+}
+
+/// Removes large files without holding a runtime worker.
+async fn discard(paths: Vec<PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    let task = tokio::task::spawn_blocking(move || paths.iter().for_each(|p| remove(p)));
+    if let Err(e) = task.await {
+        tracing::warn!(error = %e, "removing uploads did not finish");
+    }
 }
 
 /// What every HTTP connection shares.
@@ -96,36 +115,33 @@ impl State {
         self.dir.join(id.to_string())
     }
 
+    /// Blocking: async code uses [`discard`].
     fn remove_file(&self, id: Uuid) {
-        if let Err(e) = std::fs::remove_file(self.path(id)) {
-            tracing::warn!(error = %e, "removing an upload failed");
-        }
+        remove(&self.path(id));
     }
 
     /// Takes an upload of `user` out of the registry; expired and foreign ones are not found.
     fn take(&self, id: Uuid, user: &str) -> Option<Upload> {
-        self.sweep();
         let mut all = self.uploads();
-        if all.get(&id)?.user != user {
+        let found = all.get(&id)?;
+        if found.user != user || found.expires <= Instant::now() {
             return None;
         }
         all.remove(&id)
     }
 
     /// Deletes uploads past their time.
-    pub(crate) fn sweep(&self) {
+    pub(crate) async fn sweep(&self) {
         let now = Instant::now();
         let mut expired = Vec::new();
         self.uploads().retain(|id, u| {
             let keep = u.expires > now;
             if !keep {
-                expired.push(*id);
+                expired.push(self.path(*id));
             }
             keep
         });
-        for id in expired {
-            self.remove_file(id);
-        }
+        discard(expired).await;
     }
 
     fn default_lang(&self) -> Lang {
@@ -266,7 +282,7 @@ async fn handle(state: Arc<State>, req: Request<Incoming>) -> Result<Reply, DbEr
             let not_found = || DbError::new("BIN-UPLOAD-NOT-FOUND", &[("id", text.into())]);
             let id = Uuid::parse_str(text).map_err(|_| not_found())?;
             state.take(id, &user).ok_or_else(not_found)?;
-            state.remove_file(id);
+            discard(vec![state.path(id)]).await;
             let mut r = Response::new(full(Vec::new()));
             *r.status_mut() = StatusCode::NO_CONTENT;
             Ok(r)
@@ -426,14 +442,7 @@ async fn query(
     };
     let mut stmt = match service::parse_statement(state.dbs.as_ref(), &state.cfg, text) {
         Ok(s) => s,
-        Err(e) => {
-            let echo = if e.code == "SRV-STATEMENT-LIMIT" {
-                ""
-            } else {
-                text
-            };
-            return Ok(error(&e, echo, resolve(None)));
-        }
+        Err((e, echo)) => return Ok(error(&e, echo, resolve(None))),
     };
     let lang = resolve(stmt.options.language.as_deref());
     let refused = match &stmt.kind {
@@ -609,14 +618,18 @@ impl BinaryIo for HttpIo {
         source: &str,
     ) -> Result<Box<dyn std::io::Read + Send + '_>, DbError> {
         let not_found = || DbError::new("BIN-UPLOAD-NOT-FOUND", &[("id", source.into())]);
-        let id = source
+        let (id, name) = source
             .strip_prefix("upload:")
             .and_then(|s| s.split_once('/'))
-            .and_then(|(id, _)| Uuid::parse_str(id).ok())
+            .and_then(|(id, name)| Some((Uuid::parse_str(id).ok()?, name)))
             .ok_or_else(not_found)?;
         if !self.taken.iter().any(|(t, _)| *t == id) {
             let upload = self.state.take(id, &self.user).ok_or_else(not_found)?;
             self.taken.push((id, upload));
+        }
+        // A refused name keeps the upload: a failed statement returns it.
+        if !self.taken.iter().any(|(t, u)| *t == id && u.name == name) {
+            return Err(not_found());
         }
         // Only the server-made id reaches the file system.
         let file = std::fs::File::open(self.state.path(id)).map_err(storage)?;
@@ -695,9 +708,9 @@ async fn upload(
             && !n.contains(['/', '\\'])
             && !n.chars().any(char::is_control)
     };
-    if !name.is_some_and(|n| valid(&n)) {
+    let Some(name) = name.filter(|n| valid(n)) else {
         return Err(bad_request("name must be a file name without directories"));
-    }
+    };
     let limit = state.cfg.http_max_upload_bytes;
     let mut body = req.into_body();
     if body.size_hint().lower() > limit {
@@ -720,12 +733,13 @@ async fn upload(
         file.write_all(&data).await.map_err(storage)?;
     }
     file.flush().await.map_err(storage)?;
-    state.sweep();
+    state.sweep().await;
     let ttl = Duration::from_secs(state.cfg.http_upload_ttl_secs);
     state.uploads().insert(
         id,
         Upload {
             user,
+            name,
             expires: Instant::now() + ttl,
         },
     );
@@ -827,6 +841,7 @@ mod tests {
         let id = Uuid::new_v4();
         let upload = Upload {
             user: "ana".into(),
+            name: "a".into(),
             expires: Instant::now() + Duration::from_secs(60),
         };
         state.uploads().insert(id, upload);

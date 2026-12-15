@@ -796,3 +796,84 @@ async fn a_large_binary_needs_bounded_memory_and_a_killed_upload_leaves_nothing(
     let n = d.query("FIND IN f RETURN ID", json!({})).await.json();
     assert_eq!(n["counts"]["returned"], json!(1));
 }
+
+// @id TEST-PERF-http-017 @fr FR-92 @type PERF
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn closed_connections_do_not_accumulate_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = Daemon::start(&dir.path().join("data")).await;
+    let rss = || {
+        std::fs::read_to_string(format!("/proc/{}/status", d.child.id()))
+            .unwrap()
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))
+            .and_then(|v| v.split_whitespace().next())
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    let churn = async |n: usize| {
+        for _ in 0..n {
+            let mut s = TcpStream::connect(("127.0.0.1", d.http)).await.unwrap();
+            s.shutdown().await.unwrap();
+            let _ = s.read_to_end(&mut Vec::new()).await;
+        }
+    };
+    churn(2000).await;
+    let before = rss();
+    churn(10_000).await;
+    let grown = rss().saturating_sub(before);
+    assert!(grown < 4 * 1024, "{grown} KiB kept after 10000 connections");
+}
+
+// @id TEST-INT-http-018 @fr OR-03 @type INTEGRATION
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shutdown_refuses_new_http_connections_while_waiting_for_running_ones() {
+    let (r, _d) = server_with(|c| c.shutdown_grace_secs = 3).await;
+    let port = port(&r);
+    let mut busy = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let head = format!(
+        "POST /v1/uploads?name=a HTTP/1.1\r\nHost: x\r\nAuthorization: {BASIC}\r\nContent-Length: 100\r\n\r\nx"
+    );
+    busy.write_all(head.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let stopping = tokio::spawn(r.stop());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        TcpStream::connect(("127.0.0.1", port)).await.is_err(),
+        "the HTTP port still accepts during shutdown"
+    );
+    stopping.await.unwrap();
+}
+
+// @id TEST-INT-http-019 @fr FR-95 @type INTEGRATION
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upload_time_to_live_over_one_year_is_refused_at_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = Config {
+        port: 0,
+        http_port: Some(0),
+        data_dir: dir.path().join("data"),
+        http_upload_ttl_secs: u64::MAX,
+        ..Config::default()
+    };
+    let err = cfg.validate().unwrap_err();
+    assert_eq!(err.key, "http_upload_ttl_secs");
+}
+
+// @id TEST-SEC-http-020 @fr FR-95 @type SEC
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upload_is_consumed_only_under_the_name_it_was_sent_with() {
+    let (r, _d) = server().await;
+    q(&r, "CREATE COLLECTION f", json!({})).await;
+    let id = upload(&r, "a.txt", b"abc").await.json()["upload_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let insert = |name: &str| json!({"text": "INSERT INTO f DOC {} NOTE 'n' GRAPH 'SET self:F' BINARY STREAM $f", "params": {"f": format!("upload:{id}/{name}")}});
+    let v = post(&r, insert("b.exe")).await;
+    assert_eq!(v.json()["code"], json!("BIN-UPLOAD-NOT-FOUND"));
+    assert_eq!(post(&r, insert("a.txt")).await.status, 200);
+    r.stop().await;
+}

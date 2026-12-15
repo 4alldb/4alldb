@@ -451,11 +451,17 @@ pub(crate) fn collect_garbage(
 pub(crate) fn describe_owned(kv: &dyn Kv, rec: Uuid) -> Result<Value, DbError> {
     let (nodes, rels) = owned(kv, rec)?;
     let g = KvGraph { kv };
+    let anchor = anchor_of(kv, rec)?;
     let nodes: Vec<Value> = nodes
         .iter()
         .filter_map(|id| {
-            g.node(*id)
-                .map(|n| json!({"id": id, "labels": n.labels, "properties": n.props}))
+            g.node(*id).map(|mut n| {
+                // The row already carries the record ID (ADR-0030).
+                if anchor == Some(*id) {
+                    n.props.shift_remove("_id");
+                }
+                json!({"id": id, "labels": n.labels, "properties": n.props})
+            })
         })
         .collect();
     let rels: Vec<Value> = rels

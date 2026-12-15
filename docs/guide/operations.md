@@ -31,7 +31,7 @@ Order of increasing priority: TOML file (`--config`), flags (`--port 16181`, `--
 | `workers` | `0` (all cores) | CPU worker threads |
 | `http_port` | — (off) | HTTP API; suggested `16181` |
 | `http_max_upload_bytes` | `1073741824` | largest `POST /v1/uploads`; TCP transfers have no limit |
-| `http_upload_ttl_secs` | `3600` | unused uploads are deleted after this |
+| `http_upload_ttl_secs` | `3600` | unused uploads are deleted after this; at most `31536000` (one year) |
 
 ## HTTP API
 Off unless `http_port` is set; the contract is [docs/spec/http-api.yaml](../spec/http-api.yaml). It shares `bind`, TLS and `max_connections` with TCP.

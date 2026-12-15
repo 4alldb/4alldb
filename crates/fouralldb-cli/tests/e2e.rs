@@ -972,10 +972,12 @@ fn the_v_command_names_the_server_version_and_edition_in_every_language() {
         );
         assert!(o.status.success(), "{}", err(&o));
         let text = out(&o);
+        // Por quê: o solicitante pediu que o banner de login use a mesma linha de `\v`.
+        assert_eq!(text.lines().next(), Some(line.as_str()), "banner: {text}");
         assert_eq!(
             text.lines().filter(|l| *l == line).count(),
-            2,
-            "\\v and \\version print exactly `{line}` ({lang}): {text}"
+            3,
+            "banner, \\v and \\version print exactly `{line}` ({lang}): {text}"
         );
     }
 }

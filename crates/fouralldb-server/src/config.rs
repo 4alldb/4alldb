@@ -271,6 +271,9 @@ impl Config {
         if self.http_port == Some(self.port) && self.port != 0 {
             return Err(bad("http_port", "must differ from port"));
         }
+        if self.http_upload_ttl_secs > 31_536_000 {
+            return Err(bad("http_upload_ttl_secs", "at most 31536000 (one year)"));
+        }
         if self.max_connections == 0 {
             return Err(bad("max_connections", "must be at least 1"));
         }

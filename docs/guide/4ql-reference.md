@@ -98,7 +98,7 @@ Rules:
 - Storing one record is atomic: if any part fails, nothing is stored (FR-03).
 - The record ID is time-ordered (UUIDv7, canonical 36-character form) and is returned by every write.
 - Reserved top-level document keys, written by 4alldb: `_id`, `_created`, `_updated`, `_version`, `_binary`. Any top-level key that starts with `_` is refused in a user document (`4QL-DOC-RESERVED-KEY`).
-- `_id` is the record ID; `_created` and `_updated` are RFC 3339 timestamps in UTC; `_version` starts at 1 and grows on every update; `_binary` holds the automatic metadata of the binary.
+- `_id` is the record ID. The row already shows it as `id`, so `doc` and the anchor node in `graph` do not repeat it; `RETURN DOC._id`, `META.id` and Cypher `MATCH (r:Record {_id: ...})` still read it. `_created` and `_updated` are RFC 3339 timestamps in UTC; `_version` starts at 1 and grows on every update; `_binary` holds the automatic metadata of the binary.
 - Notes are split into passages of about 200 words with a 20-word overlap; each passage gets one vector. A search scores a record by its best passage.
 - Vectors carry the model name and version. Vectors of different model versions are never compared; `REINDEX` regenerates them.
 - The graph statement must reference `self` (the anchor node, label `Record`, properties `_id` and `collection`), otherwise it is refused with `4QL-CYPHER-NO-SELF` (FR-18).

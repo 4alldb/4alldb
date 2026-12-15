@@ -13,3 +13,4 @@ pub mod i18n;
 pub mod id;
 pub mod note;
 pub mod render;
+pub mod secrets;

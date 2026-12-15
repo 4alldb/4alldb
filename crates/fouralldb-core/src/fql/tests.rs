@@ -636,6 +636,24 @@ fn with_literals_only_secrets_are_hidden() {
     assert_eq!(redact(src, true), src);
 }
 
+// @id TEST-UNIT-fql-115 @fr FR-106 @fr FR-98 @type UNIT
+#[test]
+fn with_literals_a_value_that_looks_like_a_credential_is_still_hidden() {
+    let key = format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE");
+    let url = "postgres://app:pw123@db/app";
+    for src in [
+        format!("INSERT INTO c DOC {{\"note\": \"{key}\"}} NOTE 'n' GRAPH 'SET self:C'"),
+        format!("FIND IN c WHERE DOC.dsn = '{url}'"),
+        format!("INSERT INTO c DOC {{}} NOTE $$deploy with {key}$$ GRAPH 'SET self:C'"),
+    ] {
+        let out = redact(&src, true);
+        assert!(!out.contains(&key) && !out.contains("pw123"), "{out}");
+        assert!(out.contains("'***'"), "{out}");
+    }
+    let plain = "FIND IN c WHERE DOC.title = 'Duna'";
+    assert_eq!(redact(plain, true), plain);
+}
+
 // @id TEST-UNIT-fql-113 @fr FR-98 @type UNIT
 #[test]
 fn text_that_cannot_be_read_keeps_only_its_first_word_and_size() {

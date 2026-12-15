@@ -84,8 +84,8 @@ pub fn split_script(src: &str) -> Vec<String> {
     out
 }
 
-/// A statement as it may be logged: a password is always hidden; without `literals`, so is every
-/// value and comment. Text that cannot be tokenized keeps only its first word and its size.
+/// A statement as it may be logged: a password, and any value the secret guard flags (FR-106), is
+/// always hidden; without `literals`, so is every value and comment. Text that cannot be tokenized keeps only its first word and its size.
 pub fn redact(src: &str, literals: bool) -> String {
     let Ok(toks) = lex(src) else {
         let word: String = src
@@ -108,8 +108,12 @@ pub fn redact(src: &str, literals: bool) -> String {
     };
     let (mut out, mut done, mut password) = (String::with_capacity(src.len()), 0, false);
     for t in &toks {
-        let hidden = match t.tok {
-            Tok::Str(_) | Tok::Dollar(_) if password => Some("'***'"),
+        let hidden = match &t.tok {
+            Tok::Str(s) | Tok::Dollar(s)
+                if password || crate::secrets::value_signal(s.as_str()).is_some() =>
+            {
+                Some("'***'")
+            }
             Tok::Str(_) | Tok::Dollar(_) | Tok::Int(_) | Tok::Float(_) if !literals => Some("?"),
             _ => None,
         };

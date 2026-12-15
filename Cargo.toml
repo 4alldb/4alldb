@@ -17,8 +17,9 @@ fouralldb-evidence = { path = "crates/fouralldb-evidence" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "io-util", "macros", "sync", "time", "signal", "fs"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# aws-lc-rs: the hybrid post-quantum key exchange X25519MLKEM768 (ADR-0045, FR-116).
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 redb = "5"
 zstd = { version = "0.14", features = ["zstdmt"] }
 blake3 = "1.8"

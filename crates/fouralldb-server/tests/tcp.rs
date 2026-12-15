@@ -941,3 +941,76 @@ async fn with_derive_off_the_queue_stays_empty() {
     );
     assert_eq!(stats.done["counts"]["derive_done"], json!(0));
 }
+
+fn tls_pair() -> (
+    rcgen::CertifiedKey<rcgen::KeyPair>,
+    tempfile::TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (cert, key) = (dir.path().join("c.pem"), dir.path().join("k.pem"));
+    std::fs::write(&cert, ck.cert.pem()).unwrap();
+    std::fs::write(&key, ck.signing_key.serialize_pem()).unwrap();
+    (ck, dir, cert, key)
+}
+
+async fn negotiated_group(
+    r: &Running,
+    ck: &rcgen::CertifiedKey<rcgen::KeyPair>,
+    cfg: rustls::ClientConfig,
+) -> String {
+    let _ = ck;
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", r.addr.port()))
+        .await
+        .unwrap();
+    let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(cfg))
+        .connect("localhost".try_into().unwrap(), tcp)
+        .await
+        .unwrap();
+    let group = tls.get_ref().1.negotiated_key_exchange_group().unwrap();
+    format!("{:?}", group.name())
+}
+
+fn roots(ck: &rcgen::CertifiedKey<rcgen::KeyPair>) -> rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ck.cert.der().clone()).unwrap();
+    roots
+}
+
+// @id TEST-SEC-pqtls-001 @fr FR-116 @type SEC
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tls_negotiates_the_post_quantum_hybrid_key_exchange_by_default() {
+    let (ck, _dir, cert, key) = tls_pair();
+    let (r, _d) = server_with(|c| {
+        c.tls_cert = Some(cert.clone());
+        c.tls_key = Some(key.clone());
+    })
+    .await;
+    let cfg = rustls::ClientConfig::builder()
+        .with_root_certificates(roots(&ck))
+        .with_no_client_auth();
+    assert_eq!(negotiated_group(&r, &ck, cfg).await, "X25519MLKEM768");
+    r.stop().await;
+}
+
+// @id TEST-SEC-pqtls-002 @fr FR-116 @type SEC
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_without_post_quantum_groups_still_connects_with_x25519() {
+    let (ck, _dir, cert, key) = tls_pair();
+    let (r, _d) = server_with(|c| {
+        c.tls_cert = Some(cert.clone());
+        c.tls_key = Some(key.clone());
+    })
+    .await;
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519];
+    let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots(&ck))
+        .with_no_client_auth();
+    assert_eq!(negotiated_group(&r, &ck, cfg).await, "X25519");
+    r.stop().await;
+}

@@ -248,13 +248,14 @@ impl Client {
                         .map_err(|e| ClientError::Protocol(format!("CA: {e}")))?;
                 }
             }
-            // ring keeps the build free of cmake/NASM (aws-lc-rs); no post-quantum key exchange (ADR-0011).
+            // aws-lc-rs offers the hybrid X25519MLKEM768 group first; a server without it gets
+            // X25519 (ADR-0045, which replaces the ring provider of ADR-0011).
             #[allow(
                 deprecated,
-                reason = "rustls builder_with_provider is flagged deprecated; the ring provider is chosen in ADR-0011"
+                reason = "rustls builder_with_provider is flagged deprecated; the provider is chosen in ADR-0045"
             )]
             let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
+                rustls::crypto::aws_lc_rs::default_provider(),
             ))
             .with_safe_default_protocol_versions()
             .map_err(|e| ClientError::Protocol(e.to_string()))?

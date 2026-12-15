@@ -66,6 +66,8 @@ tls_key = "/etc/4alldb/key.pem"
 ```
 Clients: `4alldb --host db.example --tls --ca /path/ca.pem`.
 
+The key exchange is the hybrid post-quantum group X25519MLKEM768 (ADR-0045): a recorded session cannot be decrypted later by a quantum computer. A client without that group (an older 4alldb, a generic TLS tool) falls back to X25519 and still connects. The certificate stays classical (ECDSA or RSA, whatever you give it): it only proves who the server is at the time of the handshake. Building 4alldb now needs `cmake` and a C compiler (aws-lc-rs).
+
 ## Backup and restore
 ```sql
 BACKUP TO '/var/backups/4alldb/2026-12-09';   -- consistent copy while running; directory must be new or empty

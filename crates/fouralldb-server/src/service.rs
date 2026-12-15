@@ -106,13 +106,14 @@ fn tls_acceptor(cfg: &Config) -> Result<Option<tokio_rustls::TlsAcceptor>, Start
         .collect::<Result<_, _>>()
         .map_err(|e| bad(format!("tls_cert: {e}")))?;
     let key = PrivateKeyDer::from_pem_file(key).map_err(|e| bad(format!("tls_key: {e}")))?;
-    // ring keeps the build free of cmake/NASM (aws-lc-rs); no post-quantum key exchange (ADR-0011).
+    // aws-lc-rs offers the hybrid X25519MLKEM768 group first and falls back to X25519 for clients
+    // that lack it (ADR-0045; it replaces the ring provider of ADR-0011).
     #[allow(
         deprecated,
-        reason = "rustls builder_with_provider is flagged deprecated; the ring provider is chosen in ADR-0011"
+        reason = "rustls builder_with_provider is flagged deprecated; the provider is chosen in ADR-0045"
     )]
     let sc = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .map_err(|e| bad(e.to_string()))?

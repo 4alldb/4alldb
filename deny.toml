@@ -29,6 +29,7 @@ exceptions = [
     { crate = "fouralldb-client", allow = ["AGPL-3.0-only"] },
     { crate = "fouralldb-server", allow = ["AGPL-3.0-only"] },
     { crate = "fouralldb-cli", allow = ["AGPL-3.0-only"] },
+    { crate = "fouralldb-evidence", allow = ["AGPL-3.0-only"] },
 ]
 
 [bans]

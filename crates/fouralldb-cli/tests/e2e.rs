@@ -1572,3 +1572,80 @@ fn ocr_reads_a_scanned_page_only_when_asked() {
     let marked = s.cli(&["--json", "-c", "FIND IN b WHERE DOC.ocr = true RETURN ID"]);
     assert_eq!(json_of(&marked)["rows"].as_array().unwrap().len(), 1);
 }
+
+// @id TEST-E2E-T1-evid-001 @fr FR-113 @fr FR-114 @type E2E-T1
+// The proof leaves the server as a file and is checked by `4alldb verify` with no connection.
+#[test]
+fn a_bundle_from_the_server_verifies_offline_and_a_changed_byte_does_not() {
+    let s = Server::start(&[]);
+    let id = {
+        let o = s.cli(&[
+            "-c",
+            "CREATE COLLECTION books; INSERT INTO books DOC {\"title\": \"Duna\"} NOTE 'Romance.'",
+            "--json",
+        ]);
+        assert!(o.status.success(), "{}", err(&o));
+        let last = out(&o).lines().last().unwrap().to_owned();
+        serde_json::from_str::<Value>(&last).unwrap()["ids"][0]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let status = s.cli(&["-c", "EVIDENCE STATUS", "--json"]);
+    let key = serde_json::from_str::<Value>(out(&status).lines().last().unwrap()).unwrap()["extra"]
+        ["evidence"]["public_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let proof = s.cli(&[
+        "-c",
+        &format!("PROVE RECORD FROM books ID '{id}' WITH PAYLOAD"),
+        "--json",
+    ]);
+    let bundle = serde_json::from_str::<Value>(out(&proof).lines().last().unwrap()).unwrap()["extra"]["evidence"].clone();
+    let dir = tempfile::tempdir().unwrap();
+    let (bundle_file, key_file, bad_file) = (
+        dir.path().join("b.json"),
+        dir.path().join("k.txt"),
+        dir.path().join("bad.json"),
+    );
+    std::fs::write(&bundle_file, bundle.to_string()).unwrap();
+    std::fs::write(&key_file, &key).unwrap();
+    std::fs::write(&bad_file, bundle.to_string().replacen("Duna", "Dune", 1)).unwrap();
+    // No --port, no --user: the command never connects.
+    let verify = |file: &Path, extra: &[&str]| {
+        Command::new(cli_bin())
+            .arg("verify")
+            .arg(file)
+            .args(["--key", key_file.to_str().unwrap()])
+            .args(extra)
+            .env_remove("LANG")
+            .output()
+            .unwrap()
+    };
+    let ok = verify(&bundle_file, &["--json"]);
+    assert_eq!(ok.status.code(), Some(0), "{}{}", out(&ok), err(&ok));
+    let v: Value = serde_json::from_str(out(&ok).trim()).unwrap();
+    assert_eq!(
+        (
+            v["verified"].clone(),
+            v["records"].clone(),
+            v["payloads"].clone()
+        ),
+        (json!(true), json!(1), json!(1))
+    );
+    let bad = verify(&bad_file, &["--json"]);
+    assert_eq!(bad.status.code(), Some(1));
+    let v: Value = serde_json::from_str(out(&bad).trim()).unwrap();
+    assert_eq!(
+        (v["verified"].clone(), v["error"].clone()),
+        (json!(false), json!("witness"))
+    );
+    let text = verify(&bundle_file, &["--lang", "pt-BR"]);
+    assert!(out(&text).contains("verificado"), "{}", out(&text));
+    let no_key = Command::new(cli_bin())
+        .args(["verify", bundle_file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(no_key.status.code(), Some(2));
+}

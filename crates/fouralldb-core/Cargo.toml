@@ -13,6 +13,7 @@ serde_json.workspace = true
 toml.workspace = true
 unicode-normalization.workspace = true
 blake3.workspace = true
+fouralldb-evidence.workspace = true
 fastcdc.workspace = true
 zstd.workspace = true
 uuid.workspace = true

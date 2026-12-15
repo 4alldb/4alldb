@@ -81,7 +81,10 @@ The restore verifies every file against `MANIFEST.json` (BLAKE3) before copying.
 
 `COMPACT` frees chunk space but never shrinks `db.redb`. With the server stopped, `4alldbd compact --data-dir /var/lib/4alldb` rewrites the file and prints the size before and after (it fails while a server holds the file).
 
-**Data format.** The current format is 2 (record IDs are UUIDv7). A data directory or backup in format 1 (ULID IDs) is refused with `SRV-FORMAT-OLDER` and is never modified; there is no migration. A newer format is refused with `SRV-FORMAT-NEWER`.
+**Data format.** The current format is 3 (evidence and derived-layer tables, ADR-0044). A data directory or backup in an older format is refused with `SRV-FORMAT-OLDER` and is never modified; there is no migration: run `EXPORT` with the version that wrote it and `IMPORT` into a new data directory. A newer format is refused with `SRV-FORMAT-NEWER`.
+
+## Evidence key
+With `evidence = "enforce"` (the default) the first start creates `<data_dir>/evidence/checkpoint.key`: the 32-byte seed of the ML-DSA-65 key that signs checkpoints, in hexadecimal, mode 0600. It is **not** in `db.redb` and `BACKUP` does not copy it, so a backup alone cannot forge a checkpoint. Keep a copy of the key somewhere else: after a restore on another machine without it, a new key is made, and bundles signed by the old one still verify with the old public key. Publish the public key (`EVIDENCE STATUS`, `extra.evidence.public_key`) where your readers trust it; a bundle is only as good as the key it is checked against.
 
 ## Maintenance
 - `COMPACT` removes chunks no record uses (after deletes, failed uploads) and rewrites pack files.

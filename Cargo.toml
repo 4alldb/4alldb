@@ -13,6 +13,7 @@ rust-version = "1.100"
 fouralldb-proto = { path = "crates/fouralldb-proto" }
 fouralldb-core = { path = "crates/fouralldb-core" }
 fouralldb-client = { path = "crates/fouralldb-client" }
+fouralldb-evidence = { path = "crates/fouralldb-evidence" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "io-util", "macros", "sync", "time", "signal", "fs"] }

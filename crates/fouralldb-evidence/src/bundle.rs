@@ -73,11 +73,11 @@ pub struct Snapshot {
 pub struct Bundle {
     /// Bundle format version.
     pub version: u32,
-    /// `record`.
+    /// `record`, or `absence` for the tombstone of a deleted record.
     pub kind: String,
     /// `L1`: inclusion and integrity.
     pub level: String,
-    /// `hash` or `payload`.
+    /// `hash` or `payload` for `record`; `tombstone` for `absence`.
     pub scope: String,
     /// Database of the log.
     pub database: String,
@@ -120,6 +120,20 @@ pub struct Report {
 pub fn leaf_payload(collection: &str, id: &str, version: u64, record_hash: &str) -> Vec<u8> {
     canonical_json(&json!({
         "type": "record", "collection": collection, "id": id, "version": version, "record_hash": record_hash,
+    }))
+    .unwrap_or_default()
+}
+
+/// The bytes of a tombstone leaf: the record existed, at this version and hash, and was deleted.
+#[must_use]
+pub fn tombstone_payload(
+    collection: &str,
+    id: &str,
+    last_version: u64,
+    last_hash: &str,
+) -> Vec<u8> {
+    canonical_json(&json!({
+        "type": "tombstone", "collection": collection, "id": id, "last_version": last_version, "last_hash": last_hash,
     }))
     .unwrap_or_default()
 }
@@ -214,14 +228,20 @@ fn witness_hash(p: &RecordProof, w: &Witness) -> Option<Hash> {
 /// # Errors
 /// [`BundleError`] naming the first check that failed.
 pub fn verify(b: &Bundle, trusted_key: &[u8]) -> Result<Report, BundleError> {
+    let absence = b.kind == "absence";
+    let scopes: &[&str] = if absence {
+        &["tombstone"]
+    } else {
+        &["hash", "payload"]
+    };
     if b.version != 1
-        || b.kind != "record"
+        || !(absence || b.kind == "record")
         || b.level != "L1"
-        || !matches!(b.scope.as_str(), "hash" | "payload")
+        || !scopes.contains(&b.scope.as_str())
     {
         return Err(BundleError::Format);
     }
-    if b.proofs.is_empty() || b.proofs.len() > MAX_PROOFS {
+    if b.proofs.is_empty() || b.proofs.len() > MAX_PROOFS || (absence && b.proofs.len() != 1) {
         return Err(BundleError::Format);
     }
     let cp = &b.snapshot.checkpoint;
@@ -235,18 +255,19 @@ pub fn verify(b: &Bundle, trusted_key: &[u8]) -> Result<Report, BundleError> {
     }
     let mut payloads = 0;
     for (n, p) in b.proofs.iter().enumerate() {
-        let leaf = leaf_hash(&leaf_payload(
-            &p.collection,
-            &p.id,
-            p.version,
-            &p.record_hash,
-        ));
+        let payload = if absence {
+            tombstone_payload(&p.collection, &p.id, p.version, &p.record_hash)
+        } else {
+            leaf_payload(&p.collection, &p.id, p.version, &p.record_hash)
+        };
+        let leaf = leaf_hash(&payload);
         let path: Option<Vec<Hash>> = p.path.iter().map(|h| unhex(h)).collect();
         let path = path.ok_or(BundleError::Proof(n))?;
         if !verify_inclusion(&leaf, p.leaf_index, b.snapshot.tree_size, &path, &root) {
             return Err(BundleError::Proof(n));
         }
         match (&p.witness, b.scope.as_str()) {
+            (None, "tombstone") => {}
             (Some(w), "payload") => {
                 if witness_hash(p, w).map(|h| hex(&h)).as_deref() != Some(p.record_hash.as_str()) {
                     return Err(BundleError::Witness(n));
@@ -465,6 +486,68 @@ mod tests {
             "unknown field"
         );
         assert_eq!(parse("[]", 1 << 20), Err(BundleError::Format));
+    }
+
+    // @id TEST-UNIT-evd-044 @fr FR-113 @type UNIT
+    #[test]
+    fn an_absence_bundle_proves_a_tombstone_and_a_record_leaf_is_not_one() {
+        let signer = Signer::from_seed(&[5; 32]);
+        let mut nodes = MemNodes::default();
+        let id = "018f3a2b-7c4d-7e8f-9a0b-1c2d3e4f5a01";
+        append(
+            &mut nodes,
+            0,
+            leaf_hash(&leaf_payload("books", id, 1, &hex(&[4; 32]))),
+        );
+        append(
+            &mut nodes,
+            1,
+            leaf_hash(&tombstone_payload("books", id, 1, &hex(&[4; 32]))),
+        );
+        let r = root(&nodes, 2).unwrap();
+        let mk = |kind: &str, scope: &str, index: u64| Bundle {
+            version: 1,
+            kind: kind.into(),
+            level: "L1".into(),
+            scope: scope.into(),
+            database: "default".into(),
+            snapshot: Snapshot {
+                tree_size: 2,
+                root: hex(&r),
+                checkpoint: signer.sign("default", 2, &r, "2026-12-15T00:00:00Z"),
+            },
+            proofs: vec![RecordProof {
+                collection: "books".into(),
+                id: id.into(),
+                version: 1,
+                record_hash: hex(&[4; 32]),
+                leaf_index: index,
+                path: inclusion_path(&nodes, index, 2)
+                    .unwrap()
+                    .iter()
+                    .map(|x| hex(x))
+                    .collect(),
+                witness: None,
+            }],
+        };
+        let pk = signer.public_key();
+        assert_eq!(
+            verify(&mk("absence", "tombstone", 1), &pk).unwrap().scope,
+            "tombstone"
+        );
+        assert_eq!(
+            verify(&mk("absence", "tombstone", 0), &pk),
+            Err(BundleError::Proof(0)),
+            "a record leaf is not a tombstone"
+        );
+        assert_eq!(
+            verify(&mk("absence", "hash", 1), &pk),
+            Err(BundleError::Format)
+        );
+        assert_eq!(
+            verify(&mk("record", "tombstone", 1), &pk),
+            Err(BundleError::Format)
+        );
     }
 
     // @id TEST-UNIT-evd-043 @fr FR-113 @type UNIT

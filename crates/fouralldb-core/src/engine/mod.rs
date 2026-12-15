@@ -4,6 +4,7 @@
 mod admin;
 mod autograph;
 mod derive;
+mod evidence;
 mod ext;
 mod features;
 mod group_commit;
@@ -14,6 +15,7 @@ pub use admin::{
     restore_verified,
 };
 pub use derive::DeriveMode;
+pub use evidence::EvidenceMode;
 pub use ext::{ChunkRow, ExtDocs, ExtRows, ExtTable, ExtTx};
 pub use features::{EXTERNAL_BINARIES, MASKS};
 pub use guard::{Change, WriteGuard};
@@ -79,6 +81,10 @@ pub struct EngineConfig {
     pub guard: Option<std::sync::Arc<dyn WriteGuard>>,
     /// How much of the derived layer runs (ADR-0040).
     pub derive: DeriveMode,
+    /// Whether record writes are recorded in the evidence log (ADR-0034).
+    pub evidence: EvidenceMode,
+    /// Leaves between automatic checkpoints.
+    pub evidence_checkpoint_every: u64,
 }
 
 impl Default for EngineConfig {
@@ -103,6 +109,8 @@ impl Default for EngineConfig {
             help: &[],
             guard: None,
             derive: DeriveMode::default(),
+            evidence: EvidenceMode::default(),
+            evidence_checkpoint_every: 256,
         }
     }
 }
@@ -327,6 +335,7 @@ pub struct Engine {
     model: crate::embed::EmbeddingModel,
     vectors: vector::VectorIndex,
     cfg: EngineConfig,
+    evidence: Option<evidence::State>,
     clock: std::sync::Arc<dyn time::Clock>,
     write_lock: std::sync::Mutex<()>,
     sync: group_commit::GroupSync,
@@ -438,12 +447,14 @@ impl Engine {
             cfg.hnsw_threshold,
             dir.join("index"),
         );
+        let evidence = evidence::open_state(dir, cfg.evidence, cfg.evidence_checkpoint_every)?;
         Ok(Engine {
             db,
             blobs,
             model,
             vectors,
             cfg,
+            evidence,
             clock,
             write_lock: std::sync::Mutex::new(()),
             sync: group_commit::GroupSync::default(),
@@ -618,6 +629,14 @@ impl Engine {
                 id,
                 ret,
             } => records::get(ctx, collection, id, ret),
+            Stmt::Evidence(cmd) => evidence::run(ctx, cmd),
+            Stmt::ProveRecord {
+                collection,
+                id,
+                payload,
+            } => evidence::prove_record(ctx, collection, id, *payload),
+            Stmt::ProveAbsence { collection, id } => evidence::prove_absence(ctx, collection, id),
+            Stmt::ProveFind { find, payload } => evidence::prove_find(ctx, find, *payload),
             Stmt::Update {
                 scope,
                 target,
@@ -741,6 +760,10 @@ fn required_role(s: &crate::fql::Stmt) -> Role {
         | ShowIndexes { .. }
         | Help { .. }
         | Stats
+        | ProveRecord { .. }
+        | ProveAbsence { .. }
+        | ProveFind { .. }
+        | Evidence(crate::fql::EvidenceCmd::Status)
         | Set(_) => Role::Read,
         GraphWrite { force, .. } if *force => Role::Admin,
         GraphWrite { .. } => Role::Write,

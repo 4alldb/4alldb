@@ -160,6 +160,11 @@ pub async fn start_edition(
         max_result_rows: cfg.max_result_rows,
         max_affected: cfg.max_affected,
         db_cache_bytes: cfg.db_cache_mib << 20,
+        evidence: match cfg.evidence.as_str() {
+            "off" => fouralldb_core::engine::EvidenceMode::Off,
+            _ => fouralldb_core::engine::EvidenceMode::Enforce,
+        },
+        evidence_checkpoint_every: cfg.evidence_checkpoint_every,
         derive: match cfg.derive.as_str() {
             "off" => fouralldb_core::engine::DeriveMode::Off,
             "auto" => fouralldb_core::engine::DeriveMode::Auto,

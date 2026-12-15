@@ -813,6 +813,7 @@ pub(crate) fn insert(
         kv::put(&tx, RECORD_COLL, &id.into_bytes(), coll.as_bytes())?;
         kv::put(&tx, NOTES, &id.into_bytes(), p.note.text.as_bytes())?;
         write_passages(&tx, id, &p.note.passages)?;
+        super::evidence::record_written(&tx, ctx.engine, coll, id, &d)?;
         labels.push(label_of(&d));
         ids.push(id);
         vectors.push((id, vecs));
@@ -1913,6 +1914,7 @@ pub(crate) fn update(
             }
             d.insert("_version".into(), json!(version + 1));
             d.insert("_updated".into(), json!(now));
+            super::evidence::record_written(&tx, ctx.engine, coll, *id, &d)?;
             index_put(&tx, coll, *id, &d)?;
             kv::json_put(&tx, RECORDS, &rec_key(coll, *id), &d)?;
             super::derive::enqueue(&tx, ctx.engine.cfg.derive, coll, *id, "update")?;
@@ -1981,12 +1983,13 @@ pub(crate) fn delete_one(
     coll: &str,
     id: Uuid,
     out: &mut Outcome,
-    derive: super::DeriveMode,
+    engine: &super::Engine,
 ) -> Result<(), DbError> {
     let Some(d) = load_doc(tx, coll, id)? else {
         return Ok(());
     };
-    super::derive::enqueue(tx, derive, coll, id, "delete")?;
+    super::derive::enqueue(tx, engine.cfg.derive, coll, id, "delete")?;
+    super::evidence::record_deleted(tx, engine, coll, id)?;
     index_del(tx, coll, id, &d)?;
     detach_binary(tx, id, None)?;
     let dangling = graph::foreign_links(tx, id)?;
@@ -2094,7 +2097,7 @@ pub(crate) fn delete(
             {
                 changes.push(removed(c, *id, d));
             }
-            delete_one(&tx, c, *id, &mut out, ctx.engine.cfg.derive)?;
+            delete_one(&tx, c, *id, &mut out, ctx.engine)?;
         }
         if !targets.is_empty() || !multi {
             epochs.push((c.clone(), vector::bump_epoch(&tx, c)?));

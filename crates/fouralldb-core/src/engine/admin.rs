@@ -40,7 +40,7 @@ fn begin(ctx: &Ctx<'_>) -> Result<redb::WriteTransaction, DbError> {
     ctx.engine.db.begin_write().map_err(kv::storage)
 }
 
-fn rows(out: &mut Outcome, cols: &[&str], data: Vec<Value>) {
+pub(crate) fn rows(out: &mut Outcome, cols: &[&str], data: Vec<Value>) {
     out.columns = cols.iter().map(|c| (*c).to_owned()).collect();
     out.rows = data
         .into_iter()
@@ -126,7 +126,7 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
                 {
                     changes.push(records::removed(name, *id, d));
                 }
-                records::delete_one(&tx, name, *id, &mut out, ctx.engine.cfg.derive)?;
+                records::delete_one(&tx, name, *id, &mut out, ctx.engine)?;
             }
             ctx.engine.guard(&tx, &changes)?;
             ctx.engine.guard_drop(&tx, name)?;
@@ -432,6 +432,10 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
         | Stmt::Insert { .. }
         | Stmt::Find(_)
         | Stmt::Get { .. }
+        | Stmt::Evidence(_)
+        | Stmt::ProveRecord { .. }
+        | Stmt::ProveAbsence { .. }
+        | Stmt::ProveFind { .. }
         | Stmt::Update { .. }
         | Stmt::Delete { .. }
         | Stmt::FetchBinary { .. } => Err(DbError::new("4QL-SYNTAX-004", &[])),

@@ -55,6 +55,10 @@ pub struct Config {
     pub db_cache_mib: usize,
     /// Derived layer: `off`, `suggest` or `auto` (ADR-0040).
     pub derive: String,
+    /// Evidence log: `enforce` or `off` (ADR-0034).
+    pub evidence: String,
+    /// Leaves between automatic checkpoints.
+    pub evidence_checkpoint_every: u64,
     /// The `[binaries]` table (`store`, `path`, …), read by the edition that supports it.
     pub binaries: std::collections::BTreeMap<String, String>,
 }
@@ -86,6 +90,8 @@ impl Default for Config {
             workers: 0,
             db_cache_mib: 128,
             derive: "suggest".into(),
+            evidence: "enforce".into(),
+            evidence_checkpoint_every: 256,
             binaries: Default::default(),
         }
     }
@@ -117,7 +123,7 @@ fn bad(key: &str, detail: impl Into<String>) -> ConfigError {
 }
 
 /// Recognized keys (TOML names; env is `FOURALLDB_` + upper case; flags are `--` + dashes).
-pub const KEYS: [&str; 32] = [
+pub const KEYS: [&str; 34] = [
     "bind",
     "port",
     "http_port",
@@ -142,6 +148,8 @@ pub const KEYS: [&str; 32] = [
     "workers",
     "db_cache_mib",
     "derive",
+    "evidence",
+    "evidence_checkpoint_every",
     "binaries_store",
     "binaries_path",
     "binaries_url",
@@ -253,6 +261,18 @@ impl Config {
             "shutdown_grace_secs" => self.shutdown_grace_secs = num(key, v)?,
             "workers" => self.workers = num(key, v)?,
             "db_cache_mib" => self.db_cache_mib = num(key, v)?,
+            "evidence" => {
+                if !matches!(v, "off" | "enforce") {
+                    return Err(bad(key, "use off or enforce".to_owned()));
+                }
+                self.evidence = v.to_owned();
+            }
+            "evidence_checkpoint_every" => {
+                self.evidence_checkpoint_every = num(key, v)?;
+                if self.evidence_checkpoint_every == 0 {
+                    return Err(bad(key, "use a number above 0".to_owned()));
+                }
+            }
             "derive" => {
                 if !matches!(v, "off" | "suggest" | "auto") {
                     return Err(bad(key, "use off, suggest or auto".to_owned()));
@@ -420,6 +440,38 @@ mod tests {
         assert_eq!(
             Config::load(Some("port = ["), &[], &[]).unwrap_err().key,
             "file"
+        );
+    }
+
+    // @id TEST-UNIT-cfg-102 @fr FR-113 @type UNIT
+    #[test]
+    fn evidence_defaults_to_enforce_and_validates_its_keys() {
+        let c = Config::load(None, &[], &[]).unwrap();
+        assert_eq!(
+            (c.evidence.as_str(), c.evidence_checkpoint_every),
+            ("enforce", 256)
+        );
+        let c = Config::load(
+            Some("evidence = \"off\"\nevidence_checkpoint_every = 8\n"),
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            (c.evidence.as_str(), c.evidence_checkpoint_every),
+            ("off", 8)
+        );
+        assert_eq!(
+            Config::load(None, &kv(&[("evidence", "shadow")]), &[])
+                .unwrap_err()
+                .key,
+            "evidence"
+        );
+        assert_eq!(
+            Config::load(None, &kv(&[("evidence_checkpoint_every", "0")]), &[])
+                .unwrap_err()
+                .key,
+            "evidence_checkpoint_every"
         );
     }
 

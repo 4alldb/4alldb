@@ -139,6 +139,74 @@ impl P<'_> {
         }
     }
 
+    /// What follows `FIND` (also the body of `PROVE FIND`).
+    fn find_after_keyword(&mut self) -> R<Find> {
+        let kind = self.find_kind()?;
+        let scope = if kind.is_none() {
+            self.kw("IN")?;
+            self.scope("collection name")?
+        } else {
+            Scope::All
+        };
+        let filter = if self.eat_kw("WHERE") {
+            Some(self.cond()?)
+        } else {
+            None
+        };
+        let ret = self.ret()?;
+        let mut order = Vec::new();
+        if self.eat_kw("ORDER") {
+            self.kw("BY")?;
+            loop {
+                let key = if self.eat_kw("SCORE") {
+                    OrderKey::Score
+                } else if self.eat_kw("ID") {
+                    OrderKey::Id
+                } else {
+                    OrderKey::Path(self.cond_path()?)
+                };
+                let desc = if self.eat_kw("DESC") {
+                    true
+                } else {
+                    let _ = self.eat_kw("ASC");
+                    false
+                };
+                order.push((key, desc));
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+        }
+        let skip = if self.eat_kw("SKIP") {
+            Some(self.int_arg()?)
+        } else {
+            None
+        };
+        let limit = if self.eat_kw("LIMIT") {
+            Some(self.int_arg()?)
+        } else {
+            None
+        };
+        Ok(Find {
+            scope,
+            kind,
+            filter,
+            ret,
+            order,
+            skip,
+            limit,
+        })
+    }
+
+    fn with_payload(&mut self) -> R<bool> {
+        if self.eat_kw("WITH") {
+            self.kw("PAYLOAD")?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     fn no_auto(&mut self) -> R<bool> {
         if self.eat_kw("NO") {
             self.kw("AUTO")?;
@@ -378,61 +446,7 @@ impl P<'_> {
             });
         }
         if self.eat_kw("FIND") {
-            let kind = self.find_kind()?;
-            let scope = if kind.is_none() {
-                self.kw("IN")?;
-                self.scope("collection name")?
-            } else {
-                Scope::All
-            };
-            let filter = if self.eat_kw("WHERE") {
-                Some(self.cond()?)
-            } else {
-                None
-            };
-            let ret = self.ret()?;
-            let mut order = Vec::new();
-            if self.eat_kw("ORDER") {
-                self.kw("BY")?;
-                loop {
-                    let key = if self.eat_kw("SCORE") {
-                        OrderKey::Score
-                    } else if self.eat_kw("ID") {
-                        OrderKey::Id
-                    } else {
-                        OrderKey::Path(self.cond_path()?)
-                    };
-                    let desc = if self.eat_kw("DESC") {
-                        true
-                    } else {
-                        let _ = self.eat_kw("ASC");
-                        false
-                    };
-                    order.push((key, desc));
-                    if !self.eat_sym(",") {
-                        break;
-                    }
-                }
-            }
-            let skip = if self.eat_kw("SKIP") {
-                Some(self.int_arg()?)
-            } else {
-                None
-            };
-            let limit = if self.eat_kw("LIMIT") {
-                Some(self.int_arg()?)
-            } else {
-                None
-            };
-            return Ok(Stmt::Find(Find {
-                scope,
-                kind,
-                filter,
-                ret,
-                order,
-                skip,
-                limit,
-            }));
+            return Ok(Stmt::Find(self.find_after_keyword()?));
         }
         if self.eat_kw("GET") {
             self.kw("FROM")?;
@@ -622,6 +636,45 @@ impl P<'_> {
         }
         if self.eat_kw("STATS") {
             return Ok(Stmt::Stats);
+        }
+        if self.eat_kw("EVIDENCE") {
+            let cmd = if self.eat_kw("STATUS") {
+                EvidenceCmd::Status
+            } else if self.eat_kw("CHECKPOINT") {
+                EvidenceCmd::Checkpoint
+            } else if self.eat_kw("CHECK") {
+                let coll = matches!(self.peek(), Some(Token { tok: Tok::Ident(s), .. }) if !is_option_kw(s));
+                EvidenceCmd::Check(if coll {
+                    Some(self.coll_name("collection name")?)
+                } else {
+                    None
+                })
+            } else {
+                return self.fail("STATUS, CHECKPOINT or CHECK");
+            };
+            return Ok(Stmt::Evidence(cmd));
+        }
+        if self.eat_kw("PROVE") {
+            if self.eat_kw("FIND") {
+                let find = self.find_after_keyword()?;
+                let payload = self.with_payload()?;
+                return Ok(Stmt::ProveFind { find, payload });
+            }
+            let absence = self.eat_kw("ABSENCE");
+            self.kw("RECORD")?;
+            self.kw("FROM")?;
+            let collection = self.coll_name("collection name")?;
+            self.kw("ID")?;
+            let id = self.text_arg()?;
+            if absence {
+                return Ok(Stmt::ProveAbsence { collection, id });
+            }
+            let payload = self.with_payload()?;
+            return Ok(Stmt::ProveRecord {
+                collection,
+                id,
+                payload,
+            });
         }
         if self.eat_kw("REINDEX") {
             let collection = if matches!(self.peek(), Some(Token { tok: Tok::Ident(s), .. }) if !is_option_kw(s))

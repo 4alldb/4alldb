@@ -40,6 +40,7 @@ Version 1 — 2026-12-09.
 26. [Limits and defaults](#26-limits-and-defaults)
 27. [Client commands](#27-client-commands)
 28. [Statement index](#28-statement-index)
+29. [Evidence](#29-evidence)
 
 Statements are grouped by the object they act on. Every statement lists its syntax, its semantics, its privileges, its error codes and at least one runnable example.
 
@@ -753,6 +754,7 @@ Every error carries `code`, `message`, `line`, `column`, `fragment` and `hint` (
 | `4QL-GRAPH-REQUIRED` | the `GRAPH` text ended with `REQUIRE MATCH` and a `MATCH` in it found nothing; nothing was stored (`INSERT`) or changed (`UPDATE ... GRAPH`) |
 | `4QL-HINT-INDEX` (warning) | a `FIND` on a collection with 1 000 or more records filtered by a field without an index and scanned them all; `CREATE INDEX ON collection (path)` would help |
 | `4QL-GRAPH-GENERATED` (warning) | an `INSERT` record had no `GRAPH` part, so the generated graph was stored (`count` = records). Add a `GRAPH` to say more |
+| `EVD-DISABLED`, `EVD-NOT-FOUND`, `EVD-NOT-ENROLLED`, `EVD-TOMBSTONED`, `EVD-NOT-TOMBSTONED`, `EVD-SCOPE`, `EVD-PROOF-TOO-LARGE`, `EVD-KEY-IO`, `EVD-TREE-CORRUPT`, `EVD-HASH-MISMATCH` | evidence is off, the record is missing, has no leaf, was deleted or is not deleted, the `PROVE FIND` scope or size is not allowed, the key file cannot be used, the log or a record disagrees with its leaf (section 29) |
 | `4QL-GRAPH-NO-MATCH` (warning) | a `MATCH` in the `GRAPH` of an `INSERT` or `UPDATE` found nothing, so the relationships that depend on it were not created; the record is still stored. Check labels and properties of the target nodes (`count` = records affected) |
 | `4QL-NOTE-TOO-LARGE` | the note is larger than the limit in **bytes** (accented letters use 2 or more); `limit` and `size` are in the message |
 | `VEC-*` | vectors: `VEC-STALE-MODEL` (warning) |
@@ -861,6 +863,43 @@ In text mode the shell leaves one blank line after the output of every command, 
 4alldb --host db.example --port 16180 --tls --ca ca.pem --lang pt-BR
 ```
 
+## 29. Evidence
+
+Every record write adds one leaf to an append-only Merkle log kept in the same transaction as the write (ADR-0034, FR-113). A checkpoint signs the root with ML-DSA-65 (FIPS 204, post-quantum; FR-114). A bundle carries the leaf, its audit path and a checkpoint, and `4alldb verify` checks it offline with a public key the reader already trusts. With `evidence = "off"` nothing is recorded and `PROVE` answers `EVD-DISABLED`.
+
+```
+EVIDENCE STATUS
+EVIDENCE CHECKPOINT
+EVIDENCE CHECK [collection]
+PROVE RECORD FROM <collection> ID <id|$param> [WITH PAYLOAD]
+PROVE ABSENCE RECORD FROM <collection> ID <id|$param>
+PROVE FIND IN <collection> [WHERE ...] [ORDER BY ...] [SKIP n] [LIMIT n] [WITH PAYLOAD]
+```
+
+| Statement | Role | Result |
+|---|---|---|
+| `EVIDENCE STATUS` | read | Counters `tree_size`, `leaves`, `checkpoints`, `tombstones`; `extra.evidence` has `key_id`, `public_key` (base64), `root` and the latest checkpoint |
+| `EVIDENCE CHECKPOINT` | admin | Signs the current root (a checkpoint already at this size is reused); `extra.evidence.checkpoint` |
+| `EVIDENCE CHECK` | admin | Recomputes every record hash and the whole tree; `checked` and `divergences` counters, one row per divergence. Changes nothing |
+| `PROVE RECORD` | read | `extra.evidence` is the bundle. Scope `hash` proves the record existed with that hash; `WITH PAYLOAD` adds the content (document, note, graph, binary metadata) so the verifier recomputes the hash |
+| `PROVE ABSENCE RECORD` | read | Bundle of kind `absence`, scope `tombstone`: the record existed and was deleted |
+| `PROVE FIND` | read | The rows of the `FIND` plus one bundle with an inclusion proof for each row (at most 100). It proves the rows existed, **not** that the ranking is right or that no better row exists |
+
+What a record commits to: its collection, ID, `_version`, `_created`, `_updated`, the user document (RFC 8785 canonical JSON), the note (Unicode NFC), the owned graph (the user's and the generated one, ADR-0041) and the binary hash and metadata. The vectors and the derived layer are not part of it, so `REINDEX` and the derived queue never add a leaf. Every update adds a leaf (the version and `_updated` change); a delete adds a tombstone.
+
+What a bundle does **not** say: that the content is true, that the log holds every record, or anything about a record written while evidence was off. Its `level` is `L1` and its `scope` names what was proved.
+
+```sql
+PROVE RECORD FROM books ID '018f...' WITH PAYLOAD;
+```
+```sh
+4alldb --json -c "EVIDENCE STATUS"                                   # keep extra.evidence.public_key
+4alldb --json -c "PROVE RECORD FROM books ID '018f...'" > reply.json  # take extra.evidence into bundle.json
+4alldb verify bundle.json --key public_key.txt                       # offline; exit 0 verified, 1 refused, 2 usage
+```
+
+Errors: `EVD-DISABLED`, `EVD-NOT-FOUND`, `EVD-NOT-ENROLLED`, `EVD-TOMBSTONED`, `EVD-NOT-TOMBSTONED`, `EVD-SCOPE`, `EVD-PROOF-TOO-LARGE`, `EVD-KEY-IO`, `EVD-TREE-CORRUPT`, `EVD-HASH-MISMATCH`.
+
 ## 28. Statement index
 
 | Statement | Group | Role | Section |
@@ -897,6 +936,12 @@ In text mode the shell leaves one blank line after the output of every command, 
 | `SET LANGUAGE` | session | read | 17 |
 | `SET FORMAT` | session | read | 17 |
 | `STATS` | administration | read | 18 |
+| `EVIDENCE STATUS` | evidence | read | 29 |
+| `EVIDENCE CHECKPOINT` | evidence | admin | 29 |
+| `EVIDENCE CHECK` | evidence | admin | 29 |
+| `PROVE RECORD` | evidence | read | 29 |
+| `PROVE ABSENCE RECORD` | evidence | read | 29 |
+| `PROVE FIND` | evidence | read | 29 |
 | `REINDEX` | administration | admin | 18 |
 | `COMPACT` | administration | admin | 18 |
 | `BACKUP TO` | administration | admin | 18 |

@@ -141,6 +141,17 @@ crate::flag::flag_enum! {
     }
 }
 
+/// What `EVIDENCE` does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EvidenceCmd {
+    /// Mode, key, size and latest checkpoint (read).
+    Status,
+    /// Signs the current root (admin).
+    Checkpoint,
+    /// Recomputes every record hash and the tree (admin).
+    Check(Option<String>),
+}
+
 /// The parts of one inserted record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordParts {
@@ -525,6 +536,24 @@ pub enum Stmt {
         topic: Option<String>,
     },
     Stats,
+    /// `EVIDENCE STATUS | CHECKPOINT | CHECK [collection]` (ADR-0034).
+    Evidence(EvidenceCmd),
+    /// `PROVE RECORD FROM c ID x [WITH PAYLOAD]`.
+    ProveRecord {
+        collection: String,
+        id: Arg,
+        payload: bool,
+    },
+    /// `PROVE ABSENCE RECORD FROM c ID x`: the tombstone of a deleted record.
+    ProveAbsence {
+        collection: String,
+        id: Arg,
+    },
+    /// `PROVE FIND IN c ... [WITH PAYLOAD]`: inclusion of each row (not of the ranking).
+    ProveFind {
+        find: Find,
+        payload: bool,
+    },
     Reindex {
         collection: Option<String>,
     },
@@ -590,6 +619,10 @@ impl Stmt {
             Stmt::Set(_) => "SET",
             Stmt::Help { .. } => "HELP",
             Stmt::Stats => "STATS",
+            Stmt::Evidence(_) => "EVIDENCE",
+            Stmt::ProveRecord { .. } | Stmt::ProveAbsence { .. } | Stmt::ProveFind { .. } => {
+                "PROVE"
+            }
             Stmt::Reindex { .. } => "REINDEX",
             Stmt::Compact => "COMPACT",
             Stmt::Backup { .. } => "BACKUP",

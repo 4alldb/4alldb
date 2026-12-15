@@ -6,6 +6,7 @@ mod ingest;
 mod param;
 mod repl;
 mod shell;
+mod verify;
 use param::param_value;
 use shell::{Paging, Shell, ask_password, ask_user, first_ctrl_c, show};
 
@@ -644,6 +645,10 @@ fn main() -> ExitCode {
         .cloned();
     // en-US unless `--lang` says otherwise: the OS locale does not pick the language.
     let lang = fouralldb_core::i18n::resolve(pre_lang.as_deref(), None, None).0;
+    // `verify` is offline: it never reads the connection options or asks for a password.
+    if argv.first().map(String::as_str) == Some("verify") {
+        return verify::run(&argv[1..], lang);
+    }
     let a = match parse_args(&argv) {
         Ok(a) => a,
         Err(e) => {

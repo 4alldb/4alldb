@@ -657,6 +657,54 @@ fn with_literals_a_value_that_looks_like_a_credential_is_still_hidden() {
     assert_eq!(redact(plain, true), plain);
 }
 
+// @id TEST-UNIT-fql-117 @fr FR-113 @type UNIT
+#[test]
+fn evidence_and_prove_statements_parse_with_their_options() {
+    use crate::fql::{EvidenceCmd, Stmt};
+    let kind = |src: &str| parse(src).unwrap_or_else(|e| panic!("{src}: {e:?}")).kind;
+    assert_eq!(kind("EVIDENCE STATUS"), Stmt::Evidence(EvidenceCmd::Status));
+    assert_eq!(
+        kind("evidence checkpoint"),
+        Stmt::Evidence(EvidenceCmd::Checkpoint)
+    );
+    assert_eq!(
+        kind("EVIDENCE CHECK"),
+        Stmt::Evidence(EvidenceCmd::Check(None))
+    );
+    assert_eq!(
+        kind("EVIDENCE CHECK books"),
+        Stmt::Evidence(EvidenceCmd::Check(Some("books".into())))
+    );
+    assert!(matches!(
+        kind("PROVE RECORD FROM books ID 'x'"),
+        Stmt::ProveRecord { payload: false, .. }
+    ));
+    assert!(matches!(
+        kind("PROVE RECORD FROM books ID $id WITH PAYLOAD"),
+        Stmt::ProveRecord { payload: true, .. }
+    ));
+    assert!(matches!(
+        kind("PROVE ABSENCE RECORD FROM books ID 'x'"),
+        Stmt::ProveAbsence { .. }
+    ));
+    let Stmt::ProveFind { find, payload } =
+        kind("PROVE FIND IN books WHERE DOC.year > 1 ORDER BY DOC.year LIMIT 3 WITH PAYLOAD")
+    else {
+        panic!("not a PROVE FIND")
+    };
+    assert!(payload && find.filter.is_some() && find.limit.is_some() && find.order.len() == 1);
+    for bad in [
+        "EVIDENCE",
+        "EVIDENCE FIX",
+        "PROVE",
+        "PROVE RECORD books",
+        "PROVE RECORD FROM books ID 'x' WITH",
+        "PROVE ABSENCE RECORD FROM books ID 'x' WITH PAYLOAD",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
 // @id TEST-UNIT-fql-116 @fr FR-103 @fr FR-104 @type UNIT
 #[test]
 fn graph_is_optional_and_no_auto_follows_the_graph_text() {

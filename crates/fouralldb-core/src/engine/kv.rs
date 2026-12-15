@@ -40,6 +40,24 @@ tables! {
     TOKENS = "tokens",
     GRANTS = "grants",
     EXT_GUARD = "ext_guard",
+    // Evidence (ADR-0034, ADR-0035): created with format 3, filled by the evidence track.
+    EV_META = "ev_meta",
+    EV_CURRENT = "ev_current",
+    EV_LEAVES = "ev_leaves",
+    EV_TREE = "ev_tree",
+    EV_CHECKPOINTS = "ev_checkpoints",
+    EV_TOMBSTONES = "ev_tombstones",
+    // Derived layer (ADR-0040): a cache that can be dropped and rebuilt.
+    DV_QUEUE = "dv_queue",
+    DV_STATS = "dv_stats",
+    DV_RULES = "dv_rules",
+    DV_NODES = "dv_nodes",
+    DV_RELS = "dv_rels",
+    DV_ADJ_OUT = "dv_adj_out",
+    DV_ADJ_IN = "dv_adj_in",
+    DV_LABEL_IX = "dv_label_index",
+    DV_INSIGHTS = "dv_insights",
+    DV_META = "dv_meta",
 }
 
 pub(crate) fn storage(e: impl std::fmt::Display) -> DbError {

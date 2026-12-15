@@ -160,6 +160,11 @@ pub async fn start_edition(
         max_result_rows: cfg.max_result_rows,
         max_affected: cfg.max_affected,
         db_cache_bytes: cfg.db_cache_mib << 20,
+        derive: match cfg.derive.as_str() {
+            "off" => fouralldb_core::engine::DeriveMode::Off,
+            "auto" => fouralldb_core::engine::DeriveMode::Auto,
+            _ => fouralldb_core::engine::DeriveMode::Suggest,
+        },
         ..EngineConfig::default()
     };
     edition.engine_config(&cfg, &mut ecfg).map_err(invalid)?;
@@ -253,6 +258,15 @@ async fn bind(cfg: &Config, key: &str, port: u16) -> Result<(TcpListener, Socket
     Ok((listener, addr))
 }
 
+/// Consumes the change queue of every open database (ADR-0040), a bounded batch each, so a long
+/// queue never holds the writer lock for long.
+fn derive_all(dbs: &dyn Host) -> Result<(), DbError> {
+    for e in dbs.open_engines() {
+        e.derive_step(256)?;
+    }
+    Ok(())
+}
+
 fn save_all(dbs: &dyn Host) -> Result<(), DbError> {
     for e in dbs.open_engines() {
         e.save_indexes()?;
@@ -288,6 +302,7 @@ async fn accept_loop(
     let mut conns = tokio::task::JoinSet::new();
     let mut save_tick = tokio::time::interval(Duration::from_secs(300));
     save_tick.tick().await;
+    let mut derive_tick = tokio::time::interval(Duration::from_millis(250));
     let (http_listener, http_state) = http.unzip();
     loop {
         tokio::select! {
@@ -302,6 +317,14 @@ async fn accept_loop(
                     Ok(Ok(_)) => {}
                     Ok(Err(err)) => tracing::warn!(code = %err.code, "periodic index save failed"),
                     Err(err) => tracing::warn!(error = %err, "periodic index save did not finish"),
+                }
+            }
+            _ = derive_tick.tick() => {
+                let d = dbs.clone();
+                match tokio::task::spawn_blocking(move || derive_all(d.as_ref())).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => tracing::warn!(code = %err.code, "derived-layer step failed"),
+                    Err(err) => tracing::warn!(error = %err, "derived-layer step did not finish"),
                 }
             }
             // A finished task stays in the set until joined.

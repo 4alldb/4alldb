@@ -9,7 +9,7 @@ Data directory layout:
   index/<collection>.hnsw  # saved HNSW graphs (optional, rebuildable)
   index/<collection>.meta  # JSON: format, model, vector count, last commit seq
 ```
-Startup: read `FORMAT`; newer → `SRV-FORMAT-NEWER`; older → `SRV-FORMAT-OLDER` (restore applies the same check to the backup manifest). Format 2 (ADR-0016) replaced ULID with UUIDv7 ids; there is no migration executor, so a format-1 directory must be discarded.
+Startup: read `FORMAT`; newer → `SRV-FORMAT-NEWER`; older → `SRV-FORMAT-OLDER` (restore applies the same check to the backup manifest). Format 2 (ADR-0016) replaced ULID with UUIDv7 ids; there is no migration executor, so a format-1 directory must be discarded. Format 3 (ADR-0044) adds the evidence tables (`ev_meta`, `ev_current`, `ev_leaves`, `ev_tree`, `ev_checkpoints`, `ev_tombstones`) and the derived-layer tables (`dv_*`); a format-2 directory is refused with `SRV-FORMAT-OLDER` and left untouched: run `EXPORT` with the version that wrote it and `IMPORT` into a new directory.
 
 ## Encodings
 - Keys: tuples encoded as concatenation of length-prefixed segments (`u16 len + bytes`) so prefix scans work; UUIDv7s as 16 raw bytes (sort by time); u64 big-endian.
@@ -19,7 +19,8 @@ Startup: read `FORMAT`; newer → `SRV-FORMAT-NEWER`; older → `SRV-FORMAT-OLDE
 ## redb tables
 | Table | Key | Value | Notes |
 |---|---|---|---|
-| `meta` | str | bytes | `format_version`, `model` {name, version, dims}, `next_node_id`, `next_rel_id`, `commit_seq` |
+| `meta` | str | bytes | `format_version`, `model` {name, version, dims}, `next_node_id`, `next_rel_id`, `commit_seq`, `derive:seq`, `derive:done` |
+| `dv_queue` | u64 BE | JSON `{coll, id, op}` | One row per record change (`insert`, `update`, `delete`), written in the writer's transaction and removed by `derive_step` (ADR-0040) |
 | `collections` | name | {compression, created} | |
 | `records` | (coll, uuid) | document JSON incl. `_id,_created,_updated,_version,_binary?` | |
 | `record_coll` | uuid | coll | lookup by id without collection (anchor/graph) |

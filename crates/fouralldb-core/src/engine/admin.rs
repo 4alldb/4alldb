@@ -126,7 +126,7 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
                 {
                     changes.push(records::removed(name, *id, d));
                 }
-                records::delete_one(&tx, name, *id, &mut out)?;
+                records::delete_one(&tx, name, *id, &mut out, ctx.engine.cfg.derive)?;
             }
             ctx.engine.guard(&tx, &changes)?;
             ctx.engine.guard_drop(&tx, name)?;
@@ -649,6 +649,8 @@ fn stats(ctx: &Ctx<'_>) -> Result<Outcome, DbError> {
         .count("chunk_refs", chunk_refs)
         .count("orphan_chunks", orphan_chunks)
         .count("orphan_bytes", orphan_bytes)
+        .count("derive_pending", super::derive::counts(&kv)?.0)
+        .count("derive_done", super::derive::counts(&kv)?.1)
         .count("binaries", kv.count(BINARIES)?)
         .count("uploads", kv.count(UPLOADS)?)
         .count("users", kv.count(USERS)?)

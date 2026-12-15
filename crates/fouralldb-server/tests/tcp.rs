@@ -900,3 +900,44 @@ async fn an_external_binary_store_in_the_configuration_stops_the_community_serve
     assert_eq!(e.code, "SRV-CONFIG");
     assert!(!dir.path().join("data").exists(), "nothing created");
 }
+
+// @id TEST-INT-found-010 @fr FR-107 @type INTEGRATION
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_server_drains_the_change_queue_in_the_background() {
+    let (r, _dir) = server().await;
+    let mut c = admin(&r).await;
+    q(&mut c, "CREATE COLLECTION notes").await;
+    q(&mut c, "INSERT INTO notes DOC {\"t\": 1} NOTE 'n'").await;
+    let start = Instant::now();
+    loop {
+        let stats = q(&mut c, "STATS").await;
+        if stats.done["counts"]["derive_pending"] == json!(0)
+            && stats.done["counts"]["derive_done"] == json!(1)
+        {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            stats.done
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+// @id TEST-INT-found-011 @fr FR-107 @type INTEGRATION
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_derive_off_the_queue_stays_empty() {
+    let (r, _dir) = server_with(|c| c.derive = "off".into()).await;
+    let mut c = admin(&r).await;
+    q(&mut c, "CREATE COLLECTION notes").await;
+    q(&mut c, "INSERT INTO notes DOC {\"t\": 1} NOTE 'n'").await;
+    let stats = q(&mut c, "STATS").await;
+    assert_eq!(
+        stats.done["counts"]["derive_pending"],
+        json!(0),
+        "{:?}",
+        stats.done
+    );
+    assert_eq!(stats.done["counts"]["derive_done"], json!(0));
+}

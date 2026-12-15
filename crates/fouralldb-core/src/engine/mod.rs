@@ -3,6 +3,7 @@
 
 mod admin;
 mod autograph;
+mod derive;
 mod ext;
 mod features;
 mod group_commit;
@@ -12,6 +13,7 @@ pub use admin::{
     HELP_TOPICS, HelpTopic, Overwrite, RestoreReport, compact_database, help_key, restore,
     restore_verified,
 };
+pub use derive::DeriveMode;
 pub use ext::{ChunkRow, ExtDocs, ExtRows, ExtTable, ExtTx};
 pub use features::{EXTERNAL_BINARIES, MASKS};
 pub use guard::{Change, WriteGuard};
@@ -75,6 +77,8 @@ pub struct EngineConfig {
     pub help: &'static [HelpTopic],
     /// Checks every document write; `None` in the community edition.
     pub guard: Option<std::sync::Arc<dyn WriteGuard>>,
+    /// How much of the derived layer runs (ADR-0040).
+    pub derive: DeriveMode,
 }
 
 impl Default for EngineConfig {
@@ -98,6 +102,7 @@ impl Default for EngineConfig {
             supports: &[],
             help: &[],
             guard: None,
+            derive: DeriveMode::default(),
         }
     }
 }
@@ -313,7 +318,7 @@ pub type Params = BTreeMap<String, Value>;
 const SLOW_LOG_CAP: usize = 100;
 
 /// Current data directory format (`docs/spec/storage-formats.md`).
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// The database engine.
 pub struct Engine {

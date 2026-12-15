@@ -809,6 +809,7 @@ pub(crate) fn insert(
             });
         }
         bump_records(&tx, coll, 1)?;
+        super::derive::enqueue(&tx, ctx.engine.cfg.derive, coll, id, "insert")?;
         kv::put(&tx, RECORD_COLL, &id.into_bytes(), coll.as_bytes())?;
         kv::put(&tx, NOTES, &id.into_bytes(), p.note.text.as_bytes())?;
         write_passages(&tx, id, &p.note.passages)?;
@@ -1914,6 +1915,7 @@ pub(crate) fn update(
             d.insert("_updated".into(), json!(now));
             index_put(&tx, coll, *id, &d)?;
             kv::json_put(&tx, RECORDS, &rec_key(coll, *id), &d)?;
+            super::derive::enqueue(&tx, ctx.engine.cfg.derive, coll, *id, "update")?;
             if ctx.engine.cfg.guard.is_some() {
                 changes.push(Change {
                     collection: coll.clone(),
@@ -1979,10 +1981,12 @@ pub(crate) fn delete_one(
     coll: &str,
     id: Uuid,
     out: &mut Outcome,
+    derive: super::DeriveMode,
 ) -> Result<(), DbError> {
     let Some(d) = load_doc(tx, coll, id)? else {
         return Ok(());
     };
+    super::derive::enqueue(tx, derive, coll, id, "delete")?;
     index_del(tx, coll, id, &d)?;
     detach_binary(tx, id, None)?;
     let dangling = graph::foreign_links(tx, id)?;
@@ -2090,7 +2094,7 @@ pub(crate) fn delete(
             {
                 changes.push(removed(c, *id, d));
             }
-            delete_one(&tx, c, *id, &mut out)?;
+            delete_one(&tx, c, *id, &mut out, ctx.engine.cfg.derive)?;
         }
         if !targets.is_empty() || !multi {
             epochs.push((c.clone(), vector::bump_epoch(&tx, c)?));

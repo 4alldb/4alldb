@@ -53,6 +53,8 @@ pub struct Config {
     pub workers: usize,
     /// Page cache of the database file in MiB (a05).
     pub db_cache_mib: usize,
+    /// Derived layer: `off`, `suggest` or `auto` (ADR-0040).
+    pub derive: String,
     /// The `[binaries]` table (`store`, `path`, …), read by the edition that supports it.
     pub binaries: std::collections::BTreeMap<String, String>,
 }
@@ -83,6 +85,7 @@ impl Default for Config {
             shutdown_grace_secs: 10,
             workers: 0,
             db_cache_mib: 128,
+            derive: "suggest".into(),
             binaries: Default::default(),
         }
     }
@@ -114,7 +117,7 @@ fn bad(key: &str, detail: impl Into<String>) -> ConfigError {
 }
 
 /// Recognized keys (TOML names; env is `FOURALLDB_` + upper case; flags are `--` + dashes).
-pub const KEYS: [&str; 31] = [
+pub const KEYS: [&str; 32] = [
     "bind",
     "port",
     "http_port",
@@ -138,6 +141,7 @@ pub const KEYS: [&str; 31] = [
     "shutdown_grace_secs",
     "workers",
     "db_cache_mib",
+    "derive",
     "binaries_store",
     "binaries_path",
     "binaries_url",
@@ -249,6 +253,12 @@ impl Config {
             "shutdown_grace_secs" => self.shutdown_grace_secs = num(key, v)?,
             "workers" => self.workers = num(key, v)?,
             "db_cache_mib" => self.db_cache_mib = num(key, v)?,
+            "derive" => {
+                if !matches!(v, "off" | "suggest" | "auto") {
+                    return Err(bad(key, "use off, suggest or auto".to_owned()));
+                }
+                self.derive = v.to_owned();
+            }
             _ if key.starts_with("binaries_")
                 && (key.contains("secret") || key.contains("key_id") || key.contains("token")) =>
             {
@@ -411,6 +421,20 @@ mod tests {
             Config::load(Some("port = ["), &[], &[]).unwrap_err().key,
             "file"
         );
+    }
+
+    // @id TEST-UNIT-cfg-101 @fr FR-107 @type UNIT
+    #[test]
+    fn derive_accepts_only_off_suggest_or_auto() {
+        assert_eq!(Config::load(None, &[], &[]).unwrap().derive, "suggest");
+        assert_eq!(
+            Config::load(Some("derive = \"auto\"\n"), &[], &[])
+                .unwrap()
+                .derive,
+            "auto"
+        );
+        let e = Config::load(None, &kv(&[("derive", "always")]), &[]).unwrap_err();
+        assert_eq!(e.key, "derive");
     }
 
     // @id TEST-UNIT-cfg-100 @fr NFR-01 @type UNIT

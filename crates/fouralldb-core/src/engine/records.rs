@@ -19,6 +19,7 @@ use crate::fql::{
     Verbosity,
 };
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 
 crate::flag::flag_enum! {
@@ -113,7 +114,7 @@ fn prepare_note(ctx: &Ctx<'_>, t: &Text, restored: bool) -> Result<PreparedNote,
         .enumerate()
         .map(|(i, (p, v))| Passage {
             source: SOURCE_USER,
-            lang: String::new(),
+            lang: super::lexical::language(&p).into(),
             position: i as u32,
             text: p,
             model: model.name().into(),
@@ -671,10 +672,7 @@ fn index_del(
 }
 
 fn write_lock<'a>(ctx: &'a Ctx<'_>) -> std::sync::MutexGuard<'a, ()> {
-    ctx.engine
-        .write_lock
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
+    ctx.engine.write_guard()
 }
 
 fn begin(ctx: &Ctx<'_>) -> Result<redb::WriteTransaction, DbError> {
@@ -879,21 +877,30 @@ fn compile(
     kv: &dyn Kv,
     coll: &str,
     c: &Cond,
+    outer: &[&Cond],
     near: &mut Vec<HashMap<Uuid, f32>>,
     plan: &mut Vec<Value>,
 ) -> Result<Compiled, DbError> {
     Ok(match c {
         Cond::Or(v) => Compiled::Or(
             v.iter()
-                .map(|x| compile(ctx, kv, coll, x, near, plan))
+                .map(|x| compile(ctx, kv, coll, x, outer, near, plan))
                 .collect::<Result<_, _>>()?,
         ),
-        Cond::And(v) => Compiled::And(
-            v.iter()
-                .map(|x| compile(ctx, kv, coll, x, near, plan))
-                .collect::<Result<_, _>>()?,
-        ),
-        Cond::Not(x) => Compiled::Not(Box::new(compile(ctx, kv, coll, x, near, plan)?)),
+        Cond::And(v) => {
+            // What every record of this conjunction satisfies, for the `NOTE NEAR` inside it.
+            let outer: Vec<&Cond> = outer
+                .iter()
+                .copied()
+                .chain(v.iter().filter(|x| !has_near(x)))
+                .collect();
+            Compiled::And(
+                v.iter()
+                    .map(|x| compile(ctx, kv, coll, x, &outer, near, plan))
+                    .collect::<Result<_, _>>()?,
+            )
+        }
+        Cond::Not(x) => Compiled::Not(Box::new(compile(ctx, kv, coll, x, outer, near, plan)?)),
         Cond::Cmp(p, op, a) => Compiled::Cmp(p.clone(), *op, ctx.bind(a)?),
         Cond::In(p, v) => Compiled::In(
             p.clone(),
@@ -924,10 +931,15 @@ fn compile(
             };
             let started = std::time::Instant::now();
             let qv = ctx.engine.model.embed(&q);
-            let hits = ctx
-                .engine
-                .vectors
-                .search(coll, kv, *mode, &q, &qv, k, min)?;
+            let allow = if outer.is_empty() {
+                None
+            } else {
+                Some(satisfying(ctx, kv, coll, outer, plan)?)
+            };
+            let hits =
+                ctx.engine
+                    .vectors
+                    .search(coll, kv, *mode, &q, &qv, k, min, allow.as_ref())?;
             let method = ctx
                 .engine
                 .index_status(coll)
@@ -948,6 +960,34 @@ fn compile(
             Compiled::Graph(st)
         }
     })
+}
+
+/// Whether a condition holds a `NOTE NEAR`.
+fn has_near(c: &Cond) -> bool {
+    match c {
+        Cond::Near { .. } => true,
+        Cond::And(v) | Cond::Or(v) => v.iter().any(has_near),
+        Cond::Not(x) => has_near(x),
+        _ => false,
+    }
+}
+
+/// Records satisfying every condition (none of them a `NOTE NEAR`), by index when one serves.
+fn satisfying(
+    ctx: &Ctx<'_>,
+    kv: &dyn Kv,
+    coll: &str,
+    conds: &[&Cond],
+    plan: &mut Vec<Value>,
+) -> Result<HashSet<Uuid>, DbError> {
+    let all = Cond::And(conds.iter().map(|c| (*c).clone()).collect());
+    let q = build_query(ctx, kv, coll, Some(&all))?;
+    let ids: HashSet<Uuid> = matching(ctx, kv, coll, &q)?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    plan.push(json!({"step": "prefilter", "est_rows": ids.len(), "est_cost": ids.len()}));
+    Ok(ids)
 }
 
 /// Picks the candidate set from a top-level conjunct: ID, then NOTE NEAR, then an index, else a scan.
@@ -1120,7 +1160,7 @@ fn build_query(
     let mut near = Vec::new();
     let mut plan = Vec::new();
     let cond = filter
-        .map(|c| compile(ctx, kv, coll, c, &mut near, &mut plan))
+        .map(|c| compile(ctx, kv, coll, c, &[], &mut near, &mut plan))
         .transpose()?;
     let candidates = match &cond {
         Some(c) => access_path(ctx, kv, coll, c, &near, &mut plan)?,
@@ -1219,7 +1259,7 @@ fn proj_name(p: &Projection) -> String {
         Projection::Score => "SCORE".into(),
         Projection::Collection => "collection".into(),
         Projection::Owner => "owner".into(),
-        Projection::Id => "ID".into(),
+        Projection::Id => "id".into(),
         Projection::Binary(None) => "BINARY".into(),
         Projection::Binary(Some(f)) => format!("BINARY.{f}"),
     }

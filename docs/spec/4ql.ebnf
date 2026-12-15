@@ -2,7 +2,7 @@
    Keywords are case-insensitive (FR-42). Whitespace and comments (-- to end of line) are ignored between tokens. *)
 
 script          = statement , { ";" , statement } , [ ";" ] ;
-statement       = [ "EXPLAIN" ] , core_statement , [ options ] ;
+statement       = [ "EXPLAIN" ] , [ "IN" , "DATABASE" , ident , [ "EXPLAIN" ] ] , core_statement , [ options ] ;   (* one EXPLAIN at most *)
 options         = { verbosity_opt | language_opt | format_opt } ;
 verbosity_opt   = "VERBOSITY" , ( "quiet" | "brief" | "full" | "debug" ) ;
 language_opt    = "LANGUAGE" , string ;

@@ -2,6 +2,7 @@
 //! `4alldb`: command-line client (OR-08, UC-14): interactive shell, one-shot `-c`, JSON output.
 
 mod database;
+mod ingest;
 mod param;
 mod repl;
 mod shell;
@@ -32,6 +33,14 @@ struct Args {
     file: Option<String>,
     help: bool,
     version: bool,
+    /// `ingest` or `search`, and their options.
+    sub: Option<(Subcommand, ingest::Request)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Subcommand {
+    Ingest,
+    Search,
 }
 
 fn parse_args(argv: &[String]) -> Result<Args, String> {
@@ -69,6 +78,35 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     .split_once('=')
                     .ok_or_else(|| format!("--param {kv}: use NAME=JSON"))?;
                 a.params.insert(k.to_owned(), param_value(v)?);
+            }
+            "ingest" if a.sub.is_none() => a.sub = Some((Subcommand::Ingest, Default::default())),
+            "search" if a.sub.is_none() => a.sub = Some((Subcommand::Search, Default::default())),
+            "--collection" | "--mode" | "--limit" if a.sub.is_some() => {
+                let flag = argv[i].clone();
+                let value = next(&mut i, &flag)?;
+                if let Some((_, req)) = a.sub.as_mut() {
+                    match flag.as_str() {
+                        "--collection" => req.collection = Some(value),
+                        "--mode" => req.mode = Some(value),
+                        _ => {
+                            req.limit = Some(value.parse().map_err(|_| "--limit needs a number")?);
+                        }
+                    }
+                }
+            }
+            "--dry-run" | "--ocr" | "--no-binary" if a.sub.is_some() => {
+                if let Some((_, req)) = a.sub.as_mut() {
+                    match argv[i].as_str() {
+                        "--dry-run" => req.dry_run = true,
+                        "--ocr" => req.ocr = true,
+                        _ => req.no_binary = true,
+                    }
+                }
+            }
+            word if a.sub.is_some() && !word.starts_with("--") => {
+                if let Some((_, req)) = a.sub.as_mut() {
+                    req.positional.push(word.to_owned());
+                }
             }
             "--help" | "-h" => a.help = true,
             "--version" | "-V" => a.version = true,
@@ -733,6 +771,14 @@ fn main() -> ExitCode {
     {
         eprintln!("{msg}");
         return ExitCode::from(2);
+    }
+    if let Some((kind, mut req)) = a.sub.take() {
+        req.json = a.json;
+        let code = match kind {
+            Subcommand::Ingest => ingest::ingest(&rt, &mut client, lang, &req),
+            Subcommand::Search => ingest::search(&rt, &mut client, lang, &req),
+        };
+        return ExitCode::from(code);
     }
     let script = match (&a.command, &a.file) {
         (Some(c), _) => Some(c.clone()),

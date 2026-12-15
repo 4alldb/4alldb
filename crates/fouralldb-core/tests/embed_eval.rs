@@ -122,10 +122,7 @@ fn multi_report(model: &EmbeddingModel) -> Vec<(String, f32, f32)> {
 #[test]
 #[ignore = "prototype measurement; run explicitly"]
 fn multilingual_pairs_report() {
-    for (name, m) in [
-        ("base-8M", EmbeddingModel::english()),
-        ("multilingual", EmbeddingModel::multilingual()),
-    ] {
+    for (name, m) in [("multilingual", EmbeddingModel::builtin())] {
         for (kind, r1, mrr) in multi_report(&m) {
             println!("{name:13} {kind}: recall@1 {r1:.2} MRR {mrr:.3}");
         }
@@ -138,9 +135,57 @@ fn multilingual_pairs_report() {
 #[test]
 fn default_model_retrieves_across_pt_and_en_and_keeps_english_quality() {
     let m = EmbeddingModel::builtin();
-    assert_eq!(m.version(), 2);
+    // Why: ADR-0033, model v3.
+    assert_eq!(m.version(), 3);
     for (kind, _, mrr) in multi_report(&m) {
         let floor = if kind == "en-en" { 0.95 } else { 0.9 };
         assert!(mrr >= floor, "{kind}: MRR {mrr:.3} below {floor}");
     }
+}
+
+// @id TEST-PERF-export-001 @fr FR-99 @type PERF
+/// Writes `[text, vector]` pairs of the built-in model, so `tools/eval_search.py` can prove that
+/// its replica computes the same vectors.
+#[test]
+#[ignore = "bench helper; run with FOURALLDB_EXPORT=<file>"]
+fn export_vectors() {
+    let out = std::env::var("FOURALLDB_EXPORT").expect("FOURALLDB_EXPORT=<file>");
+    let model = EmbeddingModel::builtin();
+    let mut rows = Vec::new();
+    for set in [
+        include_str!("data/embed_eval_multi.json"),
+        include_str!("data/hybrid_eval.json"),
+        include_str!("data/search_eval_pt.json"),
+    ] {
+        let data: serde_json::Value = serde_json::from_str(set).unwrap();
+        for note in data["notes"].as_array().unwrap() {
+            let text = note[1].as_str().unwrap();
+            rows.push(serde_json::json!([text, model.embed(text)]));
+        }
+    }
+    std::fs::write(out, serde_json::to_string(&rows).unwrap()).unwrap();
+}
+
+// @id TEST-UNIT-emb-101 @fr FR-102 @type UNIT
+/// The tokenizer must split text as the model it was trained with does (ADR-0033).
+#[test]
+fn tokenization_matches_the_reference_tokenizer() {
+    let cases: Vec<(String, Vec<String>)> =
+        serde_json::from_str(include_str!("data/tokenizer_parity.json")).unwrap();
+    let model = EmbeddingModel::builtin();
+    let (mut total, mut wrong, mut examples) = (0usize, 0usize, Vec::new());
+    for (text, want) in &cases {
+        let got = model.pieces(text);
+        total += want.len().max(got.len());
+        let same = got.iter().zip(want).filter(|(a, b)| a == b).count();
+        if got != *want {
+            wrong += want.len().max(got.len()) - same;
+            examples.push((text, got, want));
+        }
+    }
+    examples.truncate(5);
+    assert!(
+        wrong * 100 <= total,
+        "{wrong}/{total} tokens differ: {examples:#?}"
+    );
 }

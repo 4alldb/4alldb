@@ -84,6 +84,44 @@ pub fn split_script(src: &str) -> Vec<String> {
     out
 }
 
+/// A statement as it may be logged: a password is always hidden; without `literals`, so is every
+/// value and comment. Text that cannot be tokenized keeps only its first word and its size.
+pub fn redact(src: &str, literals: bool) -> String {
+    let Ok(toks) = lex(src) else {
+        let word: String = src
+            .trim_start()
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .collect();
+        return format!("{word} ({} bytes)", src.len())
+            .trim_start()
+            .to_owned();
+    };
+    // Between two tokens there is only space and comments, and a comment may hold anything.
+    let gap = |from: usize, to: usize| {
+        let g = &src[from..to];
+        if literals || !g.contains("--") {
+            g
+        } else {
+            " "
+        }
+    };
+    let (mut out, mut done, mut password) = (String::with_capacity(src.len()), 0, false);
+    for t in &toks {
+        let hidden = match t.tok {
+            Tok::Str(_) | Tok::Dollar(_) if password => Some("'***'"),
+            Tok::Str(_) | Tok::Dollar(_) | Tok::Int(_) | Tok::Float(_) if !literals => Some("?"),
+            _ => None,
+        };
+        out.push_str(gap(done, t.at));
+        done = t.at + t.len;
+        out.push_str(hidden.unwrap_or(&src[t.at..done]));
+        password = matches!(&t.tok, Tok::Ident(w) if w.eq_ignore_ascii_case("PASSWORD"));
+    }
+    out.push_str(gap(done, src.len()));
+    out
+}
+
 /// 1-based line and column (in characters) of a byte offset.
 pub fn line_col(src: &str, offset: usize) -> (usize, usize) {
     let offset = offset.min(src.len());

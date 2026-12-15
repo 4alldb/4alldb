@@ -48,9 +48,9 @@ fn insert_stores_document_note_vectors_and_graph_with_system_keys() {
     let p0 = &note["passages"][0];
     assert_eq!(p0["source"], json!("user"));
     assert_eq!(p0["position"], json!(0));
-    // Why: default model is now potion-multilingual v2 (ADR-0019, decision D1).
-    assert_eq!(p0["model"], json!("potion-multilingual-i8+ngram"));
-    assert_eq!(p0["model_version"], json!(2));
+    // Why: ADR-0033 replaced potion-multilingual v2 (WordPiece, pruned) with v3 (Unigram).
+    assert_eq!(p0["model"], json!("potion-multilingual-latin-i8"));
+    assert_eq!(p0["model_version"], json!(3));
     let graph = &rec["graph"];
     let labels: Vec<_> = graph["nodes"]
         .as_array()

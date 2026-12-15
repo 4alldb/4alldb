@@ -7,7 +7,7 @@ use super::kv::{self, Kv, PASSAGES, RECORDS, key, split};
 use super::lexical::Lexical;
 use crate::cypher::Uuid;
 use crate::fql::NearMode;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::RwLock;
 
@@ -15,8 +15,13 @@ use std::sync::RwLock;
 pub(crate) const SOURCE_USER: u8 = 0;
 pub(crate) const SOURCE_AUTO: u8 = 1;
 
-/// Share of the vector score in a hybrid score (ADR-0024, measured in phase 0).
-const HYBRID_VECTOR: f32 = 0.7;
+/// The hybrid score (ADR-0033). It ranks by `cosine + 2·words²`: a weak word match barely counts
+/// and a strong one dominates. Up to 0.5 that sum is the score, so without shared words it reads as
+/// the cosine; above, it is bent to stay below 1 without changing the order.
+fn hybrid(cosine: f32, words: f32) -> f32 {
+    let s = cosine + 2.0 * words * words;
+    if s <= 0.5 { s } else { 1.0 - 0.25 / s }
+}
 
 /// One stored passage.
 #[derive(Debug, Clone)]
@@ -295,7 +300,7 @@ impl VectorIndex {
         if let Ok(mut m) = self.colls.write()
             && let Some(cv) = m.get_mut(coll)
         {
-            let gone: std::collections::HashSet<&Uuid> = recs.iter().collect();
+            let gone: HashSet<&Uuid> = recs.iter().collect();
             for i in 0..cv.recs.len() {
                 if cv.alive[i] && gone.contains(&cv.recs[i]) {
                     cv.alive[i] = false;
@@ -347,35 +352,40 @@ impl VectorIndex {
         q: &[f32],
         k: usize,
         min: f32,
+        allow: Option<&HashSet<Uuid>>,
     ) -> Result<Vec<(Uuid, f32)>, DbError> {
         self.load(coll, kv)?;
         let m = self.colls.read().map_err(|_| kv::storage("lock"))?;
         let Some(cv) = m.get(coll) else {
             return Ok(Vec::new());
         };
+        // `allow` is applied before the cut to `k`: a selective filter loses nothing.
+        let words = || {
+            let mut lex = cv.lex.search(query);
+            if let Some(a) = allow {
+                lex.retain(|rec, _| a.contains(rec));
+            }
+            lex
+        };
         let mut scores = match mode {
-            NearMode::Lexical => cv.lex.search(query),
-            NearMode::Vector => Self::nearest(cv, q, k),
+            NearMode::Lexical => words(),
+            NearMode::Vector => self.nearest(cv, kv, q, k, allow)?,
             NearMode::Hybrid => {
-                let lex = cv.lex.search(query);
-                let mut vec = Self::nearest(cv, q, k);
+                let lex = words();
+                let mut vec = self.nearest(cv, kv, q, k, allow)?;
                 // Word matches the vector search left out still need their cosine.
-                let mut words: Vec<(&Uuid, &f32)> = lex.iter().collect();
-                words.sort_by(|a, b| b.1.total_cmp(a.1).then(a.0.cmp(b.0)));
-                for (rec, _) in words.into_iter().take(k) {
+                let mut matched: Vec<(&Uuid, &f32)> = lex.iter().collect();
+                matched.sort_by(|a, b| b.1.total_cmp(a.1).then(a.0.cmp(b.0)));
+                for (rec, _) in matched.into_iter().take(k) {
                     if !vec.contains_key(rec) {
-                        let best = passages_of(kv, *rec)?
-                            .iter()
-                            .filter(|p| p.model == self.model && p.version == self.version)
-                            .map(|p| dot(&p.vector, q))
-                            .fold(0.0, f32::max);
-                        vec.insert(*rec, best);
+                        let best = self.best_passage(kv, *rec, q)?;
+                        vec.insert(*rec, best.map_or(0.0, |s| s.max(0.0)));
                     }
                 }
                 vec.into_iter()
                     .map(|(rec, v)| {
                         let l = lex.get(&rec).copied().unwrap_or(0.0);
-                        (rec, HYBRID_VECTOR * v + (1.0 - HYBRID_VECTOR) * l)
+                        (rec, hybrid(v, l))
                     })
                     .collect()
             }
@@ -387,8 +397,25 @@ impl VectorIndex {
         Ok(out)
     }
 
-    /// Best cosine per record: every record in exact mode, the neighbours in HNSW mode.
-    fn nearest(cv: &CollVectors, q: &[f32], k: usize) -> HashMap<Uuid, f32> {
+    /// Cosine of the record's best passage of the current model.
+    fn best_passage(&self, kv: &dyn Kv, rec: Uuid, q: &[f32]) -> Result<Option<f32>, DbError> {
+        Ok(passages_of(kv, rec)?
+            .iter()
+            .filter(|p| p.model == self.model && p.version == self.version)
+            .map(|p| dot(&p.vector, q))
+            .reduce(f32::max))
+    }
+
+    /// Best cosine per allowed record: every one in exact mode, the neighbours in HNSW mode.
+    fn nearest(
+        &self,
+        cv: &CollVectors,
+        kv: &dyn Kv,
+        q: &[f32],
+        k: usize,
+        allow: Option<&HashSet<Uuid>>,
+    ) -> Result<HashMap<Uuid, f32>, DbError> {
+        let allowed = |rec: &Uuid| allow.is_none_or(|a| a.contains(rec));
         let mut best: HashMap<Uuid, f32> = HashMap::new();
         let mut keep = |rec: Uuid, s: f32| {
             let e = best.entry(rec).or_insert(f32::MIN);
@@ -396,22 +423,43 @@ impl VectorIndex {
                 *e = s;
             }
         };
-        match &cv.hnsw {
-            Some(h) => {
-                // Passages, not records, are indexed: ask for extra neighbours so k records remain.
-                for (id, s) in h.search(q, k.saturating_mul(4).max(32)) {
-                    keep(cv.recs[id as usize], s);
+        match (&cv.hnsw, allow) {
+            // Few records: scoring them all is exact and cheaper than walking the graph.
+            (Some(_), Some(a)) if a.len() <= self.threshold => {
+                for rec in a {
+                    if let Some(s) = self.best_passage(kv, *rec, q)? {
+                        keep(*rec, s);
+                    }
                 }
             }
-            None => {
+            (Some(h), _) => {
+                // Passages, not records, are indexed: ask for extra neighbours so k records remain.
+                let mut want = k.saturating_mul(4).max(32);
+                loop {
+                    let hits = h.search(q, want);
+                    let mut found = HashSet::new();
+                    for (id, s) in &hits {
+                        let rec = cv.recs[*id as usize];
+                        if allowed(&rec) {
+                            found.insert(rec);
+                            keep(rec, *s);
+                        }
+                    }
+                    if allow.is_none() || found.len() >= k || want >= cv.recs.len() {
+                        break;
+                    }
+                    want = want.saturating_mul(4);
+                }
+            }
+            (None, _) => {
                 for ((rec, v), a) in cv.recs.iter().zip(&cv.vecs).zip(&cv.alive) {
-                    if *a && v.len() == q.len() {
+                    if *a && v.len() == q.len() && allowed(rec) {
                         keep(*rec, dot(v, q));
                     }
                 }
             }
         }
-        best
+        Ok(best)
     }
 
     /// How a collection is indexed: `exact`, `hnsw` (built from stored vectors), `hnsw-loaded`
@@ -496,7 +544,16 @@ mod tests {
         let read = kv::read(&db).unwrap();
         let v2 = VectorIndex::new("m", 2, 1000, dir.path().join("index"));
         let hits = v2
-            .search("c", &read, NearMode::Vector, "", &[1.0, 0.0], 10, f32::MIN)
+            .search(
+                "c",
+                &read,
+                NearMode::Vector,
+                "",
+                &[1.0, 0.0],
+                10,
+                f32::MIN,
+                None,
+            )
             .unwrap();
         assert_eq!(
             hits,
@@ -506,7 +563,16 @@ mod tests {
         let other = VectorIndex::new("other-model", 2, 1000, dir.path().join("index"));
         assert!(
             other
-                .search("c", &read, NearMode::Vector, "", &[1.0, 0.0], 10, f32::MIN)
+                .search(
+                    "c",
+                    &read,
+                    NearMode::Vector,
+                    "",
+                    &[1.0, 0.0],
+                    10,
+                    f32::MIN,
+                    None
+                )
                 .unwrap()
                 .is_empty()
         );
@@ -572,7 +638,16 @@ mod stale_tests {
         }
         let kv = kv::read(&db).unwrap();
         let hits = ix
-            .search("c", &kv, NearMode::Vector, "", &[1.0, 0.0], 10, f32::MIN)
+            .search(
+                "c",
+                &kv,
+                NearMode::Vector,
+                "",
+                &[1.0, 0.0],
+                10,
+                f32::MIN,
+                None,
+            )
             .unwrap();
         assert_eq!(hits.len(), 2, "old-model passage excluded: {hits:?}");
         assert!(hits.iter().all(|(r, _)| *r == r1 || *r == r2));

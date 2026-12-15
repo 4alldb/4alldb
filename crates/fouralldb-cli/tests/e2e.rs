@@ -562,6 +562,7 @@ fn records_acknowledged_before_a_kill_survive_and_none_is_partial() {
     let acked = Arc::new(Mutex::new(Vec::<String>::new()));
     let rounds = 20;
     for round in 0..rounds {
+        let before = acked.lock().unwrap().len();
         let mut s = Server::start_in(&data, &[], &[]);
         let rt = rt();
         let opts = s.opts();
@@ -587,6 +588,13 @@ fn records_acknowledged_before_a_kill_survive_and_none_is_partial() {
             }
         });
         // Por quê: the first draft killed the server after 300 ms, before clients had logged in.
+        // Por quê (2026-12-15): the embedding table is now built after startup (NFR-01), so the
+        // first insert of a round waits for it; the kill window starts at the first acknowledged
+        // insert, so it measures writes, not the model warm-up.
+        let warm = std::time::Instant::now();
+        while acked.lock().unwrap().len() == before && warm.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         std::thread::sleep(Duration::from_millis(700 + (round as u64 * 37) % 600));
         let _ = s.child.kill();
         let _ = s.child.wait();
@@ -1273,4 +1281,294 @@ fn a_script_finds_its_binaries_next_to_itself() {
     .unwrap();
     let o = s.cli(&["--file", script.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+}
+
+// @id TEST-E2E-log-001 @fr FR-98 @type E2E-T1
+#[test]
+fn the_journal_hides_values_and_show_slow_hides_only_secrets() {
+    let mut s = Server::start(&["--slow-query-ms=0"]);
+    for stmt in [
+        "CREATE COLLECTION p",
+        r#"INSERT INTO p DOC {"cpf": 12345678901} NOTE 'private note' GRAPH 'SET self:P'"#,
+        // Weak on purpose: it is refused (the password stays) and still logged.
+        r#"ALTER USER admin SET PASSWORD "a\"zq7""#,
+    ] {
+        s.cli(&["-c", stmt]);
+    }
+    let shown = out(&s.cli(&["--json", "-c", "SHOW SLOW"]));
+    assert!(
+        shown.contains("12345678901") && shown.contains("private note"),
+        "{shown}"
+    );
+    assert!(!shown.contains("zq7"), "{shown}");
+    s.sigterm();
+    std::thread::sleep(Duration::from_millis(500));
+    let log = s.log.lock().unwrap().join("\n");
+    assert!(
+        log.contains("INSERT INTO p"),
+        "slow statements are logged: {log}"
+    );
+    for private in ["12345678901", "private note", "zq7"] {
+        assert!(!log.contains(private), "{private} in the journal: {log}");
+    }
+}
+
+/// A minimal PDF with one line of text per page (no real data).
+fn pdf(pages: &[&str]) -> Vec<u8> {
+    let n = pages.len();
+    let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Kids [{}] /Count {n} >>", kids.join(" ")),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ];
+    for (i, line) in pages.iter().enumerate() {
+        let stream = format!("BT /F1 12 Tf 72 720 Td ({line}) Tj ET");
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+            5 + 2 * i
+        ));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+    }
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+    for o in offsets {
+        out.extend(format!("{o:010} 00000 n \n").bytes());
+    }
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .bytes(),
+    );
+    out
+}
+
+fn json_of(o: &std::process::Output) -> serde_json::Value {
+    serde_json::from_str(out(o).lines().last().unwrap_or("null")).unwrap_or_default()
+}
+
+// @id TEST-E2E-ingest-001 @fr FR-101 @type E2E-T1
+// Needs poppler-utils (`pdftotext`), as the command itself does.
+#[test]
+fn ingest_loads_each_page_once_and_search_cites_it() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    std::fs::create_dir_all(docs.join("sub")).unwrap();
+    let manual = docs.join("manual.pdf");
+    std::fs::write(
+        &manual,
+        pdf(&[
+            "Vacation requests need thirty days notice",
+            "The cafeteria closes at eight",
+        ]),
+    )
+    .unwrap();
+    std::fs::write(
+        docs.join("sub/-odd name.txt"),
+        "Quotes ' \" and $$ Cypher $$ markers; budget approved.",
+    )
+    .unwrap();
+    std::fs::write(docs.join(".hidden.txt"), "secret").unwrap();
+    std::fs::write(docs.join("photo.bin"), [0u8; 4]).unwrap();
+    let folder = docs.to_str().unwrap();
+    let ingest = |extra: &[&str]| {
+        let mut args = vec!["ingest", folder, "--collection", "d", "--json"];
+        args.extend_from_slice(extra);
+        s.cli(&args)
+    };
+
+    let dry = ingest(&["--dry-run"]);
+    assert_eq!(dry.status.code(), Some(0), "{}", err(&dry));
+    assert_eq!(json_of(&dry)["files"], 2);
+    let none = s.cli(&["--json", "-c", "SHOW COLLECTIONS"]);
+    assert!(
+        json_of(&none)["rows"].as_array().unwrap().is_empty(),
+        "{}",
+        out(&none)
+    );
+
+    let first = ingest(&[]);
+    assert_eq!(first.status.code(), Some(0), "{}", err(&first));
+    let r = json_of(&first);
+    assert_eq!(
+        (
+            r["files"].as_u64(),
+            r["records"].as_u64(),
+            r["ignored"].as_u64()
+        ),
+        (Some(2), Some(3), Some(1)),
+        "{r}"
+    );
+    let again = json_of(&ingest(&[]));
+    assert_eq!(
+        (again["files"].as_u64(), again["skipped"].as_u64()),
+        (Some(0), Some(2))
+    );
+
+    let found = s.cli(&["search", "d", "cafeteria closes", "--limit", "1", "--json"]);
+    let hit = json_of(&found);
+    assert_eq!(
+        (hit["file"].as_str(), hit["page"].as_u64()),
+        (Some("manual.pdf"), Some(2)),
+        "{}{}",
+        out(&found),
+        err(&found)
+    );
+    let text = s.cli(&["search", "d", "budget approved", "--mode", "lexical"]);
+    assert!(out(&text).contains("-odd name.txt:1"), "{}", out(&text));
+
+    // An interrupted load is completed by the next run.
+    let o = s.cli(&["-c", "DELETE FROM d WHERE DOC.page = 2"]);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert_eq!(json_of(&ingest(&[]))["records"], 2);
+    // New content at the same path replaces the old.
+    std::fs::write(&manual, pdf(&["The library opens on Sunday"])).unwrap();
+    assert_eq!(json_of(&ingest(&[]))["files"], 1);
+    let n = s.cli(&["--json", "-c", "FIND IN d RETURN ID"]);
+    assert_eq!(
+        json_of(&n)["rows"].as_array().unwrap().len(),
+        2,
+        "{}",
+        out(&n)
+    );
+    // The original travels with the first page.
+    let b = s.cli(&[
+        "--json",
+        "-c",
+        "FIND BINARIES WHERE name = 'manual.pdf' RETURN size",
+    ]);
+    assert!(
+        !json_of(&b)["rows"].as_array().unwrap().is_empty(),
+        "{}",
+        out(&b)
+    );
+}
+
+// @id TEST-E2E-ingest-002 @fr FR-101 @type E2E-T1
+#[test]
+fn ingest_says_which_tool_is_missing_in_both_languages_and_fails() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.pdf"), pdf(&["text"])).unwrap();
+    for (lang, word) in [("en-US", "not installed"), ("pt-BR", "não está instalado")] {
+        let o = Command::new(cli_bin())
+            .args([
+                "--port",
+                &s.port.to_string(),
+                "--user",
+                "admin",
+                "--lang",
+                lang,
+            ])
+            .args(["ingest", dir.path().to_str().unwrap(), "--collection", "m"])
+            .env("FOURALLDB_PASSWORD", PW)
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+        assert!(
+            err(&o).contains("pdftotext") && err(&o).contains(word),
+            "{}",
+            err(&o)
+        );
+    }
+}
+
+/// A one-page PDF that holds only a picture of `line`, as a scanner would produce.
+fn scanned_pdf(line: &str, dir: &Path) -> Vec<u8> {
+    let source = dir.join("text.pdf");
+    std::fs::write(&source, pdf(&[line])).unwrap();
+    let image = dir.join("page");
+    assert!(
+        Command::new("pdftoppm")
+            .args(["-r", "200", "-gray", "-singlefile"])
+            .arg(&source)
+            .arg(&image)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let pgm = std::fs::read(image.with_extension("pgm")).unwrap();
+    // "P5\n<width> <height>\n255\n" and then one byte per pixel.
+    let mut head = pgm.splitn(4, |&b| b == b'\n').skip(1);
+    let size = String::from_utf8(head.next().unwrap().to_vec()).unwrap();
+    let (w, h) = size.split_once(' ').unwrap();
+    head.next();
+    let pixels = head.next().unwrap();
+    let draw = "q 612 0 0 792 0 0 cm /Im Do Q";
+    let objects: [Vec<u8>; 5] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im 5 0 R >> >> /Contents 4 0 R >>".to_vec(),
+        format!("<< /Length {} >>\nstream\n{draw}\nendstream", draw.len()).into_bytes(),
+        [
+            format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {} >>\nstream\n", pixels.len()).into_bytes(),
+            pixels.to_vec(),
+            b"\nendstream".to_vec(),
+        ]
+        .concat(),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        out.extend(o);
+        out.extend(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+    for o in offsets {
+        out.extend(format!("{o:010} 00000 n \n").bytes());
+    }
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .bytes(),
+    );
+    out
+}
+
+// @id TEST-E2E-ingest-003 @fr FR-101 @type E2E-T1
+// Needs `pdftoppm` and `tesseract` with the `por` and `eng` data.
+#[test]
+fn ocr_reads_a_scanned_page_only_when_asked() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(
+        docs.join("scan.pdf"),
+        scanned_pdf("INVOICE APPROVED BY THE COMMITTEE", dir.path()),
+    )
+    .unwrap();
+    let folder = docs.to_str().unwrap();
+    let plain = json_of(&s.cli(&["ingest", folder, "--collection", "a", "--json"]));
+    assert_eq!(plain["textless"], 1, "{plain}");
+    let o = s.cli(&["ingest", folder, "--collection", "b", "--ocr", "--json"]);
+    let read = json_of(&o);
+    assert_eq!(
+        (read["textless"].as_u64(), read["failed"].as_u64()),
+        (Some(0), Some(0)),
+        "{read}{}",
+        err(&o)
+    );
+    let found = s.cli(&["search", "b", "invoice committee", "--mode", "lexical"]);
+    assert!(out(&found).contains("scan.pdf:1"), "{}", out(&found));
+    let marked = s.cli(&["--json", "-c", "FIND IN b WHERE DOC.ocr = true RETURN ID"]);
+    assert_eq!(json_of(&marked)["rows"].as_array().unwrap().len(), 1);
 }

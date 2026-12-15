@@ -1125,9 +1125,10 @@ pub(crate) fn execute<T: Transfer>(job: Job<T>) -> tokio::task::JoinHandle<Done<
         let elapsed = started.elapsed();
         if elapsed > Duration::from_millis(cfg.slow_query_ms) {
             let ms = elapsed.as_millis() as u64;
-            let masked = mask_secrets(&text);
-            engine.record_slow(&masked, ms);
-            tracing::warn!(target: "slow_query", ms, statement = %masked, "slow statement");
+            // SHOW SLOW is for the administrator, who can read the data; the journal is not.
+            engine.record_slow(&fql::redact(&text, true), ms);
+            let logged = fql::redact(&text, cfg.slow_query_literals);
+            tracing::warn!(target: "slow_query", ms, statement = %logged, "slow statement");
         }
         io.finished(r.is_ok());
         (r, session, io)
@@ -1176,33 +1177,6 @@ async fn send_outcome(
             .await,
         "924",
     );
-}
-
-/// Masks quoted strings after PASSWORD or TOKEN so secrets never reach logs (BR-32).
-pub fn mask_secrets(stmt: &str) -> String {
-    let upper = stmt.to_ascii_uppercase();
-    if !upper.contains("PASSWORD") && !upper.contains("TOKEN") {
-        return stmt.to_owned();
-    }
-    let mut out = String::with_capacity(stmt.len());
-    let mut quote: Option<char> = None;
-    for ch in stmt.chars() {
-        match quote {
-            Some(q) if ch == q => {
-                quote = None;
-                out.push_str("***");
-                out.push(ch);
-            }
-            Some(_) => {}
-            None => {
-                if ch == '\'' || ch == '"' {
-                    quote = Some(ch);
-                }
-                out.push(ch);
-            }
-        }
-    }
-    out
 }
 
 /// A peer that already hung up cannot get the reply or the signal: note it and move on.

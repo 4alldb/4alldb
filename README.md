@@ -65,6 +65,15 @@ FIND IN books WHERE NOTE NEAR "politics on a desert world" RETURN DOC.title, SCO
 
 One-shot mode for scripts and agents: `4alldb --user admin --json -c "SHOW COLLECTIONS"` (exit codes 0 ok, 1 statement error, 2 connection error).
 
+## Search inside your files
+
+```sh
+4alldb --user admin ingest ~/manuals --collection manuals     # PDF, TXT, MD: one record per page
+4alldb --user admin search manuals "how to request vacation"  # prints file:page and the passage
+```
+
+Running it again only loads what changed. PDF text needs `pdftotext` (poppler-utils); `--ocr` also reads scanned pages with `pdftoppm` and `tesseract`.
+
 ## Documentation
 
 | Document | Content |

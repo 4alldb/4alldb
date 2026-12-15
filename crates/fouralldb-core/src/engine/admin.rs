@@ -33,10 +33,7 @@ fn valid_name(n: &str) -> bool {
 }
 
 fn lock<'a>(ctx: &'a Ctx<'_>) -> std::sync::MutexGuard<'a, ()> {
-    ctx.engine
-        .write_lock
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
+    ctx.engine.write_guard()
 }
 
 fn begin(ctx: &Ctx<'_>) -> Result<redb::WriteTransaction, DbError> {
@@ -1116,6 +1113,9 @@ fn reindex(ctx: &Ctx<'_>, only: Option<&str>) -> Result<Outcome, DbError> {
         for id in record_ids(&snap, coll)? {
             let mut ps = super::vector::passages_of(&snap, id)?;
             for p in &mut ps {
+                if p.lang.is_empty() {
+                    p.lang = super::lexical::language(&p.text).into();
+                }
                 p.vector = model.embed(&p.text);
                 p.model = model.name().into();
                 p.version = model.version();

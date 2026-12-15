@@ -24,7 +24,8 @@ Order of increasing priority: TOML file (`--config`), flags (`--port 16181`, `--
 | `tls_cert`, `tls_key` | — | PEM files |
 | `max_connections` | `64` | extra clients get `SRV-CONN-LIMIT` |
 | `query_timeout_secs` | `30` | not applied to binary transfers |
-| `slow_query_ms` | `1000` | statements above it are logged (target `slow_query`, secrets masked) |
+| `slow_query_ms` | `1000` | statements above it are logged (target `slow_query`, values replaced by `?`) and listed by `SHOW SLOW` (admin; only passwords hidden) |
+| `slow_query_literals` | `false` | `true` keeps values in the journal; passwords are always hidden |
 | `max_statement_bytes` | `1048576` | |
 | `max_result_rows` | `100000` | |
 | `shutdown_grace_secs` | `10` | |
@@ -87,6 +88,9 @@ The restore verifies every file against `MANIFEST.json` (BLAKE3) before copying.
 - `REINDEX [collection]` recomputes vectors with the current embedding model.
 - `STATS` shows counters (records, vectors, nodes, chunks, bytes, queries, slow queries, uptime, model).
 - Vector indexes switch to HNSW at 20 000 vectors per collection; they are saved every 5 minutes and at shutdown, and rebuilt when the file is missing or stale.
+
+## Upgrading to embedding model v3
+Stored vectors of older versions are not compared with new queries: `FIND` warns `VEC-STALE-MODEL`. Take a `BACKUP`, then run `REINDEX` once.
 
 ## Limits of version 1
 No replication, no encryption at rest, no multi-statement transactions, no resumable uploads in this version (an interrupted upload stores nothing; retry). See docs/decisions/.

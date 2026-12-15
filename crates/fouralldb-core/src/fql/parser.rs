@@ -30,6 +30,7 @@ pub(crate) fn parse(src: &str) -> R<Statement> {
     } else {
         None
     };
+    let explain = explain || p.eat_kw("EXPLAIN");
     let kind = p.statement()?;
     let options = p.options()?;
     let _ = p.eat_sym(";");

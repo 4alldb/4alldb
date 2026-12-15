@@ -9,12 +9,38 @@ const K1: f32 = 1.2;
 const B: f32 = 0.75;
 
 /// Function words of en-US and pt-BR (accent-folded): they never score.
-const STOPWORDS: &str = "a o as os um uma uns umas de do da dos das em no na nos nas num numa por pelo pela pelos pelas para pra com sem sob que se e ou como mas mais menos muito ja nao sim depois antes quando onde ao aos ser sao foi era sera esta este esse isso isto aquele seu sua seus suas ele ela eles elas eu voce the an of to in on at by for from with without and or but not is are was were be been being it its this that these those how what when where which who why do does did after before into over under than then there their they them he she we you i my our your his her can will would should could may might has have had so if about also just only";
+const PT_STOPWORDS: &str = "a o as os um uma uns umas de do da dos das em no na nos nas num numa por pelo pela pelos pelas para pra com sem sob que se e ou como mas mais menos muito ja nao sim depois antes quando onde ao aos ser sao foi era sera esta este esse isso isto aquele seu sua seus suas ele ela eles elas eu voce";
+const EN_STOPWORDS: &str = "the an of to in on at by for from with without and or but not is are was were be been being it its this that these those how what when where which who why do does did after before into over under than then there their they them he she we you i my our your his her can will would should could may might has have had so if about also just only";
 
 fn stopword(w: &str) -> bool {
     static SET: std::sync::OnceLock<HashSet<&str>> = std::sync::OnceLock::new();
-    SET.get_or_init(|| STOPWORDS.split(' ').collect())
-        .contains(w)
+    SET.get_or_init(|| {
+        PT_STOPWORDS
+            .split(' ')
+            .chain(EN_STOPWORDS.split(' '))
+            .collect()
+    })
+    .contains(w)
+}
+
+/// `pt-BR` or `en-US` when the function words of one clearly outnumber the other's, else empty.
+pub(crate) fn language(text: &str) -> &'static str {
+    // Words of both languages say nothing.
+    const BOTH: [&str; 7] = ["a", "as", "e", "no", "do", "o", "so"];
+    let (mut pt, mut en) = (0u32, 0u32);
+    for w in text.split(|c: char| !c.is_alphanumeric()) {
+        let w = fold(w);
+        if BOTH.contains(&w.as_str()) {
+            continue;
+        }
+        pt += u32::from(PT_STOPWORDS.split(' ').any(|s| s == w));
+        en += u32::from(EN_STOPWORDS.split(' ').any(|s| s == w));
+    }
+    match (pt, en) {
+        _ if pt >= 3 && pt >= 2 * en => "pt-BR",
+        _ if en >= 3 && en >= 2 * pt => "en-US",
+        _ => "",
+    }
 }
 
 /// Terms of a text: split on non-alphanumerics and camelCase humps, folded, without stopwords.

@@ -596,3 +596,64 @@ fn note_near_using_selects_the_search_mode_and_defaults_to_hybrid() {
         assert!(err(bad).code.starts_with("4QL-SYNTAX"), "{bad}");
     }
 }
+
+// @id TEST-UNIT-fql-110 @fr FR-98 @type UNIT
+#[test]
+fn a_logged_statement_never_shows_a_password_whatever_its_quoting() {
+    for literals in [true, false] {
+        for (src, secret) in [
+            ("ALTER USER admin SET PASSWORD 'it''s-hidden'", "hidden"),
+            (
+                r#"ALTER USER admin SET PASSWORD "a\"hidden-tail""#,
+                "hidden",
+            ),
+            ("ALTER USER admin SET PASSWORD $$hidden$$", "hidden"),
+            ("CREATE USER ana password 'hidden' ROLE read", "hidden"),
+        ] {
+            let out = redact(src, literals);
+            assert!(!out.contains(secret), "{literals}: {out}");
+            assert!(out.contains("USER"), "the statement stays readable: {out}");
+        }
+    }
+}
+
+// @id TEST-UNIT-fql-111 @fr FR-98 @type UNIT
+#[test]
+fn without_literals_no_value_or_comment_reaches_the_log() {
+    let src = "INSERT INTO p DOC {\"cpf\": 12345678901, \"w\": -1.5, \"n\": \"Maria\"} \
+               NOTE $$ private note $$ GRAPH 'SET self:P' -- cpf 999\n";
+    let out = redact(src, false);
+    for private in ["12345678901", "1.5", "Maria", "private", "999", "self:P"] {
+        assert!(!out.contains(private), "{private}: {out}");
+    }
+    assert!(out.starts_with("INSERT INTO p DOC {"), "{out}");
+}
+
+// @id TEST-UNIT-fql-112 @fr FR-98 @type UNIT
+#[test]
+fn with_literals_only_secrets_are_hidden() {
+    let src = "FIND IN tokens WHERE DOC.path = 'x' AND DOC.note = 'TOKEN' LIMIT 5";
+    assert_eq!(redact(src, true), src);
+}
+
+// @id TEST-UNIT-fql-113 @fr FR-98 @type UNIT
+#[test]
+fn text_that_cannot_be_read_keeps_only_its_first_word_and_size() {
+    let out = redact("ALTER USER admin SET PASSWORD 'unterminated-hidden", true);
+    assert_eq!(out, "ALTER (50 bytes)");
+    assert_eq!(redact("'hidden", true), "(7 bytes)");
+}
+
+// @id TEST-UNIT-fql-114 @fr FR-86 @type UNIT
+#[test]
+fn explain_is_accepted_before_and_after_in_database() {
+    for src in [
+        "EXPLAIN IN DATABASE sales FIND IN books",
+        "IN DATABASE sales EXPLAIN FIND IN books",
+    ] {
+        let s = parse(src).unwrap();
+        assert!(s.explain, "{src}");
+        assert_eq!(s.database.as_deref(), Some("sales"), "{src}");
+    }
+    assert!(parse("EXPLAIN IN DATABASE sales EXPLAIN FIND IN books").is_err());
+}

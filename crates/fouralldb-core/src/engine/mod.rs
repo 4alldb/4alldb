@@ -553,6 +553,18 @@ impl Engine {
         self.vectors.status(coll).map(str::to_owned)
     }
 
+    /// Takes the single write lock, saying so when another statement held it for long: that wait
+    /// is otherwise indistinguishable from a slow disk.
+    pub(crate) fn write_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        let started = std::time::Instant::now();
+        let guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let wait_ms = started.elapsed().as_millis() as u64;
+        if wait_ms >= 1000 {
+            tracing::warn!(target: "slow_query", wait_ms, "waited for the write lock");
+        }
+        guard
+    }
+
     /// Records a slow statement: counts it and keeps the last 100 for `SHOW SLOW` (NFR-07).
     /// The caller passes the text already masked of secrets.
     pub fn record_slow(&self, statement: &str, elapsed_ms: u64) {

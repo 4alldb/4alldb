@@ -226,7 +226,7 @@ FIND IN <scope>
 
 Rows carry `id`, `collection` when the scope is multi, the requested projections and `SCORE`. `SCORE` is the note score (see `NOTE NEAR`), `null` when the statement has no `NOTE NEAR`.
 
-`TOP k` inside `NOTE NEAR` cuts the candidate set per vector search (default 100); `LIMIT` cuts the final result. The planner runs the most selective condition first, and `EXPLAIN` shows the order, the indexes and the estimated cost (FR-45).
+`TOP k` inside `NOTE NEAR` keeps the k best records among those that satisfy the conditions joined to it by `AND` (default 100); `LIMIT` cuts the final result. The planner runs the most selective condition first, and `EXPLAIN` shows the order, the indexes and the estimated cost (FR-45).
 
 ```sql
 FIND IN books
@@ -493,7 +493,7 @@ Frees the chunks that no record references and the entries left by deleted recor
 
 ### SHOW SLOW
 
-`SHOW SLOW` (admin) lists the last 100 statements slower than `slow_query_ms` — time, `elapsed_ms`, statement with passwords and tokens masked — newest first. `STATS` keeps counting them.
+`SHOW SLOW` (admin) lists the last 100 statements slower than `slow_query_ms` — time, `elapsed_ms`, statement with passwords hidden — newest first. `STATS` keeps counting them. The server journal also replaces every value with `?` unless `slow_query_literals` is true.
 
 ### HELP
 
@@ -523,7 +523,7 @@ A condition combines four sources — the document, the note, the graph and the 
 | `DOC.path IN [v1, v2, ...]` | Value equals one of the list |
 | `DOC.path CONTAINS v` | The array at `path` holds `v`, or the string at `path` contains `v` as a substring |
 | `DOC.path EXISTS` | The path is present; `NOT DOC.path EXISTS` is the negative |
-| `NOTE NEAR text [USING mode] [MIN SCORE x] [TOP k]` | Note search; the record matches when its score is at least `MIN SCORE` (default 0). `TOP k` keeps the k best candidates (default 100). `mode`: `HYBRID` (default) = 0.7 × vector + 0.3 × lexical; `VECTOR` = cosine of the best passage (the behaviour before ADR-0024); `LEXICAL` = BM25 of the best passage divided by the query's upper bound (0 to 1), returning only records that share a word. Words are split at camelCase and `_`, accents are ignored and en/pt stopwords never score |
+| `NOTE NEAR text [USING mode] [MIN SCORE x] [TOP k]` | Note search; the record matches when its score is at least `MIN SCORE` (default 0). `TOP k` keeps the k best of the records that pass the conditions joined by `AND` (default 100). `mode`: `HYBRID` (default) ranks by `vector + 2 × lexical²` (the score is that sum up to 0.5 and `1 - 0.25 / sum` above it, so without shared words it equals `VECTOR`); `VECTOR` = cosine of the best passage (the behaviour before ADR-0024); `LEXICAL` = BM25 of the best passage divided by the query's upper bound (0 to 1), returning only records that share a word (use it for names and identifiers: `VECTOR` scores names that do not exist, and a query in one language scores much lower against notes in another, so keep `MIN SCORE` low). Words are split at camelCase and `_`, accents are ignored and en/pt stopwords never score |
 | `GRAPH MATCH pattern` | The record's node `self` matches the pattern; other records' nodes may be traversed |
 | `ID = 'id'` | The record has this ID |
 
@@ -801,6 +801,12 @@ Fixed limits, not configurable per statement: document depth 64, 10 000 fields p
 | `--help`, `-h`; `--version`, `-V` | usage; version |
 
 Environment: `FOURALLDB_HOST`, `FOURALLDB_PORT`, `FOURALLDB_USER`, `FOURALLDB_TOKEN`, `FOURALLDB_PASSWORD`. A flag wins over the environment.
+
+### Ingest and search
+
+`4alldb ingest <folder> --collection NAME [--dry-run] [--ocr] [--no-binary]` loads PDF, TXT and MD files (hidden entries and symbolic links are skipped): one record per page with `DOC.source.{name,path,hash}`, `DOC.page`, `DOC.pages` and `DOC.records`, the page text as note, a `PAGE_OF` edge to a `Document` node and the original file on the first record. Content already stored is skipped; an interrupted file is loaded again; new content at the same path replaces the old.
+
+`4alldb search NAME "query" [--mode hybrid|lexical|vector] [--limit N]` prints `file:page`, the score and the text around the first word found. Use `lexical` for exact wording and names.
 
 ### Shell
 

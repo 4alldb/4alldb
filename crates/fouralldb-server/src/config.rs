@@ -39,6 +39,8 @@ pub struct Config {
     pub query_timeout_secs: u64,
     /// Slow-query log threshold in milliseconds.
     pub slow_query_ms: u64,
+    /// Keeps the values of slow statements in the journal (passwords are hidden either way).
+    pub slow_query_literals: bool,
     /// Maximum statement size in bytes.
     pub max_statement_bytes: usize,
     /// Maximum rows in one result.
@@ -74,6 +76,7 @@ impl Default for Config {
             max_connections: 64,
             query_timeout_secs: 30,
             slow_query_ms: 1000,
+            slow_query_literals: false,
             max_statement_bytes: 1 << 20,
             max_result_rows: 100_000,
             max_affected: 1_000,
@@ -111,7 +114,7 @@ fn bad(key: &str, detail: impl Into<String>) -> ConfigError {
 }
 
 /// Recognized keys (TOML names; env is `FOURALLDB_` + upper case; flags are `--` + dashes).
-pub const KEYS: [&str; 30] = [
+pub const KEYS: [&str; 31] = [
     "bind",
     "port",
     "http_port",
@@ -128,6 +131,7 @@ pub const KEYS: [&str; 30] = [
     "max_connections",
     "query_timeout_secs",
     "slow_query_ms",
+    "slow_query_literals",
     "max_statement_bytes",
     "max_result_rows",
     "max_affected",
@@ -234,6 +238,11 @@ impl Config {
             "max_connections" => self.max_connections = num(key, v)?,
             "query_timeout_secs" => self.query_timeout_secs = num(key, v)?,
             "slow_query_ms" => self.slow_query_ms = num(key, v)?,
+            "slow_query_literals" => {
+                self.slow_query_literals = v
+                    .parse()
+                    .map_err(|_| bad(key, "use true or false".to_owned()))?;
+            }
             "max_statement_bytes" => self.max_statement_bytes = num(key, v)?,
             "max_result_rows" => self.max_result_rows = num(key, v)?,
             "max_affected" => self.max_affected = num(key, v)?,

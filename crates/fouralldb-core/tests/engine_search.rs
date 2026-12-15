@@ -84,9 +84,10 @@ fn hybrid_ranks_the_note_with_the_exact_identifier_first() {
 }
 
 // @id TEST-INT-hyb-002 @fr FR-14 @type INTEGRATION
-// Invariant: the hybrid score is 0.7 x vector + 0.3 x lexical for every record.
+// Invariant: the hybrid score is a fixed function of the vector and lexical scores of each record.
+// Why: ADR-0033 replaced `0.7·v + 0.3·l` with `v + 2·l²`, bent above 0.5.
 #[test]
-fn hybrid_score_is_the_fixed_convex_mix_of_vector_and_lexical() {
+fn hybrid_score_is_a_fixed_function_of_vector_and_lexical() {
     let mut db = TestDb::new();
     notes(&mut db, "n", SET);
     for q in ["database sessions queue", "pão fermentado", "timeout"] {
@@ -96,8 +97,9 @@ fn hybrid_score_is_the_fixed_convex_mix_of_vector_and_lexical() {
         assert_eq!(h, search(&mut db, "n", q, ""), "HYBRID is the default");
         assert_eq!(h.len(), SET.len());
         for (k, s) in &h {
-            let want = 0.7 * score_of(&v, k) + 0.3 * score_of(&l, k);
-            assert!((s - want).abs() < 1e-4, "{q} {k}: {s} vs {want}");
+            let sum = score_of(&v, k) + 2.0 * score_of(&l, k).powi(2);
+            let want = if sum <= 0.5 { sum } else { 1.0 - 0.25 / sum };
+            assert!((s - want).abs() < 5e-4, "{q} {k}: {s} vs {want}");
         }
     }
 }
@@ -260,4 +262,120 @@ fn hybrid_quality_on_the_synthetic_set_beats_vector_on_exact_terms() {
         exact_vec < exact,
         "vector exact {exact_vec} vs hybrid {exact}"
     );
+}
+
+/// 30 common notes about one topic and 3 rare ones about another, plus an index on `tag`.
+fn skewed(cfg: EngineConfig) -> TestDb {
+    let mut db = TestDb::with_config(cfg);
+    db.run("CREATE COLLECTION s");
+    for i in 0..33 {
+        let (tag, note) = if i < 30 {
+            ("common", "desert planet politics novel")
+        } else {
+            ("rare", "a cooking recipe for tomato soup")
+        };
+        db.run_with(
+            "INSERT INTO s DOC $d NOTE $n GRAPH 'SET self:N'",
+            json!({"d": {"k": i, "tag": tag}, "n": note}),
+            None,
+        );
+    }
+    db
+}
+
+// @id TEST-INT-find-101 @fr FR-14 @fr FR-100 @type INTEGRATION
+// TOP keeps the best records among those that satisfy the other conditions, not the best
+// records of the whole collection filtered afterwards.
+#[test]
+fn a_selective_filter_does_not_lose_note_near_results() {
+    for threshold in [20_000, 8] {
+        for indexed in [false, true] {
+            let mut db = skewed(EngineConfig {
+                hnsw_threshold: threshold,
+                ..EngineConfig::default()
+            });
+            if indexed {
+                db.run("CREATE INDEX ON s (tag)");
+            }
+            for cond in [
+                "DOC.tag = 'rare' AND NOTE NEAR 'desert planet politics' TOP 5",
+                "NOTE NEAR 'desert planet politics' TOP 5 AND DOC.tag = 'rare'",
+                "DOC.tag = 'rare' AND NOTE NEAR 'desert planet politics' USING VECTOR TOP 5",
+                "DOC.tag = 'rare' AND NOTE NEAR 'soup desert' USING LEXICAL TOP 3",
+                "(DOC.tag = 'rare' AND NOTE NEAR 'desert planet politics' TOP 5) OR DOC.k = -1",
+                "NOT DOC.tag = 'common' AND NOTE NEAR 'desert planet politics' TOP 5",
+            ] {
+                let o = db.run(&format!("FIND IN s WHERE {cond} RETURN DOC.k"));
+                assert_eq!(
+                    o.rows.len(),
+                    3,
+                    "threshold {threshold}, indexed {indexed}: {cond}"
+                );
+            }
+        }
+    }
+}
+
+// @id TEST-INT-find-102 @fr FR-14 @type INTEGRATION
+#[test]
+fn top_still_cuts_to_the_best_of_the_filtered_records() {
+    let mut db = skewed(EngineConfig::default());
+    let o = db.run(
+        "FIND IN s WHERE DOC.tag = 'common' AND NOTE NEAR 'desert planet politics' TOP 4 RETURN DOC.k",
+    );
+    assert_eq!(o.rows.len(), 4);
+    let o =
+        db.run("FIND IN s WHERE DOC.tag = 'rare' AND NOTE NEAR 'tomato soup' TOP 2 RETURN DOC.k");
+    assert_eq!(o.rows.len(), 2);
+    // HNSW with more allowed records than the threshold walks the graph until k remain.
+    let mut db = skewed(EngineConfig {
+        hnsw_threshold: 2,
+        ..EngineConfig::default()
+    });
+    let o = db.run(
+        "FIND IN s WHERE DOC.tag = 'rare' AND NOTE NEAR 'desert planet politics' TOP 2 RETURN DOC.k",
+    );
+    assert_eq!(o.rows.len(), 2);
+}
+
+// @id TEST-INT-find-103 @fr FR-09 @type INTEGRATION
+#[test]
+fn return_id_names_the_column_id_like_the_default_row() {
+    let mut db = TestDb::new();
+    notes(&mut db, "n", &[("a", "desert")]);
+    let o = db.run("FIND IN n RETURN ID");
+    assert_eq!(o.columns, ["id"]);
+    assert_eq!(o.rows[0]["id"], json!(o.ids[0]));
+    assert!(o.rows[0].get("ID").is_none());
+}
+
+// @id TEST-INT-find-104 @fr FR-13 @type INTEGRATION
+#[test]
+fn passages_carry_the_language_of_the_note_when_it_is_clear() {
+    let mut db = TestDb::new();
+    notes(
+        &mut db,
+        "n",
+        &[
+            (
+                "pt",
+                "O relatório foi enviado para a comissão, que ainda não respondeu ao pedido.",
+            ),
+            (
+                "en",
+                "The report was sent to the committee, which has not answered the request.",
+            ),
+            ("code", "retry_with_backoff(max_attempts=5, jitter=true)"),
+        ],
+    );
+    let o = db.run("FIND PASSAGES RETURN text, lang");
+    for r in &o.rows {
+        let want = match r["text"].as_str().unwrap() {
+            t if t.starts_with("O ") => json!("pt-BR"),
+            t if t.starts_with("The ") => json!("en-US"),
+            _ => Value::Null,
+        };
+        assert_eq!(r["lang"], want, "{r:?}");
+    }
+    assert_eq!(o.rows.len(), 3);
 }

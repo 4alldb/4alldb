@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Built-in embedding model (FR-12, ADR-0005): static token table + hashed character n-grams.
+//! Built-in embedding model (FR-12, ADR-0033): a static table of Unigram pieces whose mean is the
+//! text vector. `hash-512` (hashed words and character n-grams) is the fallback.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -7,100 +8,165 @@ use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-static TABLE_BYTES: &[u8] = include_bytes!("../assets/potion-base-8M.i8.bin");
+static TABLE_BYTES: &[u8] = include_bytes!("../assets/potion-multilingual-latin.i8.bin");
 static TABLE: OnceLock<Option<Table>> = OnceLock::new();
-static MULTI_BYTES: &[u8] = include_bytes!("../assets/potion-multilingual.i8.bin");
-static MULTI: OnceLock<Option<Table>> = OnceLock::new();
 
 const HASH_DIMS: usize = 512;
-const NGRAM_WEIGHT: f32 = 0.5;
 
-/// Static token table (int8 rows with one scale per row).
+/// The table as it sits in the executable (format `4AEMB2`, `tools/build_embedding.py`): pieces
+/// and rows stay there; only the small prefix index is built on the heap, on first use.
 #[derive(Debug)]
 struct Table {
     dims: usize,
-    index: HashMap<String, u32>,
-    scales: Vec<f32>,
+    vocab: usize,
+    /// Where each piece starts in `pieces`, which is sorted by bytes.
+    offsets: &'static [[u8; 4]],
+    pieces: &'static [u8],
+    /// Unigram log-probability of each piece.
+    scores: &'static [[u8; 4]],
+    scales: &'static [[u8; 4]],
     rows: &'static [u8],
-    mean_norm: f32,
+    /// Log-probability of a character no piece covers.
+    unknown: f32,
+    longest: usize,
+    /// Which pieces start with each prefix of up to `HEADS` characters, so that the binary
+    /// search never runs over the whole table.
+    heads: HashMap<&'static [u8], (u32, u32)>,
 }
+
+/// Characters of a piece's start that are indexed (the word marker counts as one).
+const HEADS: usize = 3;
 
 impl Table {
     fn parse(b: &'static [u8]) -> Option<Table> {
-        let rest = b.strip_prefix(b"4AEMB1")?;
+        let rest = b.strip_prefix(b"4AEMB2")?;
         let dims = u16::from_le_bytes(rest.get(0..2)?.try_into().ok()?) as usize;
         let vocab = u32::from_le_bytes(rest.get(2..6)?.try_into().ok()?) as usize;
-        let mut pos = 6;
-        let mut index = HashMap::with_capacity(vocab);
-        for i in 0..vocab {
-            let len = *rest.get(pos)? as usize;
-            let word = std::str::from_utf8(rest.get(pos + 1..pos + 1 + len)?).ok()?;
-            index.insert(word.to_owned(), i as u32);
-            pos += 1 + len;
+        let (offsets, rest) = rest.get(6..)?.split_at_checked(4 * (vocab + 1))?;
+        let offsets = offsets.as_chunks::<4>().0;
+        let (pieces, rest) = rest.split_at_checked(u32::from_le_bytes(offsets[vocab]) as usize)?;
+        let (scores, rest) = rest.split_at_checked(4 * vocab)?;
+        let (scales, rows) = rest.split_at_checked(4 * vocab)?;
+        if rows.len() != vocab * dims {
+            return None;
         }
-        let scales: Vec<f32> = rest
-            .get(pos..pos + 4 * vocab)?
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| f32::from_le_bytes(*c))
-            .collect();
-        pos += 4 * vocab;
-        let rows = rest.get(pos..pos + vocab * dims)?;
         let mut t = Table {
             dims,
-            index,
-            scales,
+            vocab,
+            offsets,
+            pieces,
+            scores: scores.as_chunks::<4>().0,
+            scales: scales.as_chunks::<4>().0,
             rows,
-            mean_norm: 1.0,
+            unknown: 0.0,
+            longest: 0,
+            heads: HashMap::new(),
         };
-        let sample = vocab.min(2000);
-        let total: f32 = (0..sample).map(|i| norm(&t.row(i as u32))).sum();
-        t.mean_norm = if sample > 0 {
-            total / sample as f32
-        } else {
-            1.0
-        };
+        let mut lowest = 0f32;
+        for i in 0..vocab {
+            lowest = lowest.min(t.score(i));
+            let piece = t.piece(i);
+            t.longest = t.longest.max(piece.len());
+            let text = std::str::from_utf8(piece).ok()?;
+            let at = u32::try_from(i).ok()?;
+            for (start, c) in text.char_indices().take(HEADS) {
+                let head = &piece[..start + c.len_utf8()];
+                t.heads.entry(head).or_insert((at, at)).1 = at + 1;
+            }
+        }
+        t.unknown = lowest - 10.0;
         Some(t)
     }
 
-    fn row(&self, i: u32) -> Vec<f32> {
-        let i = i as usize;
-        let s = self.scales[i];
-        self.rows[i * self.dims..(i + 1) * self.dims]
-            .iter()
-            .map(|&q| (q as i8) as f32 * s)
-            .collect()
+    fn piece(&self, i: usize) -> &'static [u8] {
+        let at = |i: usize| u32::from_le_bytes(self.offsets[i]) as usize;
+        &self.pieces[at(i)..at(i + 1)]
     }
 
-    /// Greedy longest-match WordPiece; `None` when the word cannot be segmented.
-    fn wordpiece(&self, word: &str) -> Option<Vec<u32>> {
-        let chars: Vec<char> = word.chars().collect();
-        if chars.len() > 100 {
-            return None;
+    fn score(&self, i: usize) -> f32 {
+        f32::from_le_bytes(self.scores[i])
+    }
+
+    /// Adds row `i` of the matrix to `acc`.
+    fn add_row(&self, acc: &mut [f32], i: usize) {
+        let s = f32::from_le_bytes(self.scales[i]);
+        let row = &self.rows[i * self.dims..(i + 1) * self.dims];
+        for (a, &q) in acc.iter_mut().zip(row) {
+            *a += f32::from(q as i8) * s;
+        }
+    }
+
+    /// First index in `lo..hi` whose piece fails `before` (the pieces are sorted).
+    fn split(&self, mut lo: usize, mut hi: usize, before: impl Fn(&[u8]) -> bool) -> usize {
+        while lo < hi {
+            let mid = lo.midpoint(hi);
+            if before(self.piece(mid)) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// The most probable split of `text` into pieces (Viterbi). Uncovered characters are dropped.
+    fn segment(&self, text: &str) -> Vec<usize> {
+        let bytes = text.as_bytes();
+        let n = bytes.len();
+        // Per byte position: best score so far, where its last piece starts and which it is.
+        let mut best = vec![(f32::NEG_INFINITY, 0usize, self.vocab); n + 1];
+        if let Some(first) = best.first_mut() {
+            first.0 = 0.0;
+        }
+        for (start, c) in text.char_indices() {
+            let so_far = best[start].0;
+            if so_far == f32::NEG_INFINITY {
+                continue;
+            }
+            let (mut lo, mut hi, mut single) = (0, self.vocab, false);
+            let ends = text[start..]
+                .char_indices()
+                .map(|(i, c)| start + i + c.len_utf8());
+            for (chars, end) in ends.take_while(|e| e - start <= self.longest).enumerate() {
+                let prefix = &bytes[start..end];
+                if chars < HEADS {
+                    let Some(&(from, to)) = self.heads.get(prefix) else {
+                        break;
+                    };
+                    (lo, hi) = (from as usize, to as usize);
+                } else {
+                    lo = self.split(lo, hi, |p| p < prefix);
+                    hi = self.split(lo, hi, |p| p.starts_with(prefix));
+                    if lo == hi {
+                        break;
+                    }
+                }
+                if self.piece(lo) == prefix {
+                    single |= end == start + c.len_utf8();
+                    let score = so_far + self.score(lo);
+                    if score > best[end].0 {
+                        best[end] = (score, start, lo);
+                    }
+                }
+            }
+            if !single {
+                let end = start + c.len_utf8();
+                if so_far + self.unknown > best[end].0 {
+                    best[end] = (so_far + self.unknown, start, self.vocab);
+                }
+            }
         }
         let mut out = Vec::new();
-        let mut start = 0;
-        while start < chars.len() {
-            let mut end = chars.len();
-            let mut found = None;
-            while start < end {
-                let piece: String = chars[start..end].iter().collect();
-                let key = if start > 0 {
-                    format!("##{piece}")
-                } else {
-                    piece
-                };
-                if let Some(&id) = self.index.get(&key) {
-                    found = Some(id);
-                    break;
-                }
-                end -= 1;
+        let mut at = n;
+        while at > 0 {
+            let (_, start, id) = best[at];
+            if id < self.vocab {
+                out.push(id);
             }
-            out.push(found?);
-            start = end;
+            at = start;
         }
-        Some(out)
+        out.reverse();
+        out
     }
 }
 
@@ -108,14 +174,37 @@ fn table() -> Option<&'static Table> {
     TABLE.get_or_init(|| Table::parse(TABLE_BYTES)).as_ref()
 }
 
-fn multi_table() -> Option<&'static Table> {
-    MULTI.get_or_init(|| Table::parse(MULTI_BYTES)).as_ref()
+/// Dimensions read from the table header alone: building the piece index takes about 1 s, too
+/// long for the startup budget (NFR-01), so it happens on first use.
+fn table_dims() -> Option<usize> {
+    let rest = TABLE_BYTES.strip_prefix(b"4AEMB2")?;
+    Some(u16::from_le_bytes(rest.get(0..2)?.try_into().ok()?) as usize)
+}
+
+/// The text as the model's tokenizer sees it: compatibility forms unified, ASCII punctuation
+/// set apart and every word opened by `▁`. Case and accents are kept.
+fn marked(text: &str) -> String {
+    let mut spaced = String::with_capacity(text.len());
+    for c in text.nfkc() {
+        if c.is_ascii_punctuation() {
+            spaced.extend([' ', c, ' ']);
+        } else if c.is_whitespace() || c.is_control() {
+            spaced.push(' ');
+        } else {
+            spaced.push(c);
+        }
+    }
+    let mut out = String::with_capacity(spaced.len() * 2);
+    for word in spaced.split_whitespace() {
+        out.push('▁');
+        out.push_str(word);
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Kind {
     Table,
-    Multilingual,
     Hashing,
 }
 
@@ -129,32 +218,15 @@ pub struct EmbeddingModel {
 }
 
 impl EmbeddingModel {
-    /// The default model shipped inside the executable (multilingual, version 2).
+    /// The default model shipped inside the executable (potion-multilingual-128M, Latin pieces).
+    /// Falls back to hashing if unreadable.
     pub fn builtin() -> Self {
-        Self::multilingual()
-    }
-
-    /// The English-only model of version 1 (ADR-0005), kept as the evaluation baseline.
-    pub fn english() -> Self {
-        match table() {
-            Some(t) => EmbeddingModel {
-                name: "potion-base-8M-i8+ngram".into(),
-                version: 1,
-                dims: t.dims,
+        match table_dims() {
+            Some(dims) => EmbeddingModel {
+                name: "potion-multilingual-latin-i8".into(),
+                version: 3,
+                dims,
                 kind: Kind::Table,
-            },
-            None => Self::hashing(),
-        }
-    }
-
-    /// Multilingual model (pruned potion-multilingual-128M, ADR-0019); falls back to hashing if unreadable.
-    pub fn multilingual() -> Self {
-        match multi_table() {
-            Some(t) => EmbeddingModel {
-                name: "potion-multilingual-i8+ngram".into(),
-                version: 2,
-                dims: t.dims,
-                kind: Kind::Multilingual,
             },
             None => Self::hashing(),
         }
@@ -185,32 +257,44 @@ impl EmbeddingModel {
         self.dims
     }
 
+    /// The pieces the built-in table splits `text` into (empty for the hashing model).
+    pub fn pieces(&self, text: &str) -> Vec<String> {
+        match (self.kind, table()) {
+            (Kind::Table, Some(t)) => t
+                .segment(&marked(text))
+                .into_iter()
+                .map(|i| String::from_utf8_lossy(t.piece(i)).into_owned())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Embeds `text` into a unit-length vector (a zero vector only for text without any token).
     pub fn embed(&self, text: &str) -> Vec<f32> {
         let words = pre_tokenize(text);
         let mut acc = vec![0f32; self.dims];
-        let tab = match self.kind {
-            Kind::Table => table(),
-            Kind::Multilingual => multi_table(),
-            Kind::Hashing => None,
-        };
-        match (self.kind, tab) {
-            (Kind::Table | Kind::Multilingual, Some(t)) => {
-                for w in &words {
-                    let whole = t.index.get(w.as_str()).copied();
-                    match whole {
-                        Some(id) => add(&mut acc, &t.row(id), 1.0),
-                        None => {
-                            if let Some(ids) = t.wordpiece(w) {
-                                let k = 1.0 / ids.len() as f32;
-                                for id in ids {
-                                    add(&mut acc, &t.row(id), k);
-                                }
-                            }
-                            let g = ngram_vector(w, self.dims);
-                            add(&mut acc, &g, NGRAM_WEIGHT * t.mean_norm);
-                        }
+        match (self.kind, table()) {
+            (Kind::Table, Some(t)) => {
+                for i in t.segment(&marked(text)) {
+                    t.add_row(&mut acc, i);
+                }
+                // Words of scripts the table has no pieces for count by their characters.
+                let other: Vec<&String> = words
+                    .iter()
+                    .filter(|w| {
+                        w.chars().any(char::is_alphabetic)
+                            && !w.chars().any(|c| c.is_ascii_alphabetic())
+                    })
+                    .collect();
+                if !other.is_empty() {
+                    normalize(&mut acc);
+                    let mut hashed = vec![0f32; self.dims];
+                    for w in &other {
+                        hash_feature(&mut hashed, w, 1.0);
+                        add(&mut hashed, &ngram_vector(w, self.dims), 0.5);
                     }
+                    normalize(&mut hashed);
+                    add(&mut acc, &hashed, other.len() as f32 / words.len() as f32);
                 }
             }
             _ => {
@@ -336,6 +420,17 @@ mod tests {
         v.iter().map(|x| x * x).sum::<f32>().sqrt()
     }
 
+    // @id TEST-UNIT-emb-020 @fr FR-15 @fr NFR-01 @type UNIT
+    // Por quê: builtin() reads only the header; a header that disagreed with the full table would
+    // label vectors with dimensions the model never produces, or fall back silently.
+    #[test]
+    fn the_header_read_at_startup_matches_the_fully_parsed_table() {
+        let m = EmbeddingModel::builtin();
+        assert!(matches!(m.kind, Kind::Table));
+        assert_eq!(table().map(|t| t.dims), Some(m.dims()));
+        assert_eq!(m.embed("planeta deserto").len(), m.dims());
+    }
+
     // @id TEST-UNIT-emb-013 @fr FR-12 @type UNIT
     #[test]
     fn embeddings_are_unit_length_deterministic_and_have_model_dimension() {
@@ -388,6 +483,19 @@ mod tests {
         );
         let empty = m.embed("   ");
         assert_eq!(empty.len(), m.dims());
+    }
+
+    // @id TEST-UNIT-emb-102 @fr FR-12 @type UNIT
+    // Scripts the table has no pieces for still match by the words and characters they share.
+    #[test]
+    fn text_in_an_uncovered_script_matches_by_shared_words() {
+        let m = EmbeddingModel::builtin();
+        let q = m.embed("Отчёт комиссии о бюджете");
+        let same_words = m.embed("Новый бюджет одобрен, отчёт готов");
+        let other = m.embed("Отчёт о погоде в горах");
+        let unrelated = m.embed("Кошка спит на окне");
+        assert!(cosine(&q, &same_words) > cosine(&q, &unrelated) + 0.1);
+        assert!(cosine(&q, &other) > cosine(&q, &unrelated) + 0.1);
     }
 
     #[test]

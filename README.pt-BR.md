@@ -67,6 +67,15 @@ Modo de execução única para scripts e agentes: `4alldb --user admin --json -c
 
 As palavras-chave da 4QL, os códigos de erro e os campos JSON são sempre em inglês; só as mensagens mudam de idioma.
 
+## Busque dentro dos seus arquivos
+
+```sh
+4alldb --user admin ingest ~/manuais --collection manuais     # PDF, TXT, MD: um registro por página
+4alldb --user admin search manuais "como pedir férias"        # mostra arquivo:página e o trecho
+```
+
+Repetir só carrega o que mudou. O texto de PDF usa `pdftotext` (poppler-utils); `--ocr` lê também páginas digitalizadas com `pdftoppm` e `tesseract`.
+
 ## Documentação
 
 Veja a tabela no [README em inglês](README.md#documentation): referência 4QL, gramática, subconjunto Cypher, protocolo, formatos, guia de operações, guia para agentes e benchmarks.

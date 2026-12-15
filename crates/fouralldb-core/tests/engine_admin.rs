@@ -237,7 +237,8 @@ fn help_and_stats_describe_the_system() {
     assert!(s.counts["queries"] >= 4);
     assert_eq!(
         s.extra["model"]["name"],
-        json!("potion-multilingual-i8+ngram")
+        // Why: ADR-0033, model v3.
+        json!("potion-multilingual-latin-i8")
     );
 }
 

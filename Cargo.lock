@@ -594,6 +594,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 name = "fouralldb-cli"
 version = "0.3.0"
 dependencies = [
+ "blake3",
  "fouralldb-client",
  "fouralldb-core",
  "fouralldb-proto",

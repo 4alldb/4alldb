@@ -909,6 +909,17 @@ The engine reads what a collection says about itself and reports it (ADR-0040, A
 ```
 DISCOVER [ON <collection>] [KIND <kind>] [TOP <n>]
 RELATED TO <collection> ID <id|$param> [TOP <n>]
+CYPHER <text> [WITH DERIVED [FRESH]]
+FIND IN <collection> WHERE GRAPH MATCH <pattern> [WITH DERIVED [FRESH]]
+SHOW GRAPH RULES [ON <collection>]
+DERIVE STATUS
+DERIVE REBUILD [<collection>]
+PIN GRAPH RULE <path> ON <collection>
+DROP GRAPH RULE <path> ON <collection>
+REGENERATE GRAPH [ON <collection>]
+MARK SECRET <collection> (<path>)
+UNMARK SECRET <collection> (<path>)
+SHOW SECRETS [ON <collection>]
 ```
 
 | `kind` | What it says |
@@ -929,8 +940,9 @@ RELATED TO <collection> ID <id|$param> [TOP <n>]
 | `bridge` | a record holding the graph together: without it, its neighbourhood splits into parts (Tarjan) |
 | `topic` | records whose notes read alike (their vectors), named by their top terms |
 | `affinity` | two records whose notes read alike though the graph ties neither to the other |
+| `duplicate` | two different binaries that share at least half of their chunks (`MinHash`). Chunks average 4 MiB, so only files of many MiB can match |
 
-The last six read the shape of the graph and of the notes: two records are tied by each entity they share, rarer ones weighing more, and each record keeps its 32 strongest ties. They need 30 records.
+Six of them (`community` to `affinity`) read the shape of the graph and of the notes: two records are tied by each entity they share, rarer ones weighing more, and each record keeps its 32 strongest ties. They need 30 records.
 
 **Proving an insight.** `PROVE INSIGHT <id|$param> ON <collection>` (role write: it appends a leaf) takes the `id` of a row and returns a bundle of level `L2d`, scope `derived-committed`, that `4alldb verify` checks offline: the engine reported this insight, computed by this method from the data at that time, and it has not been altered. It does **not** say the pattern is real or causal. An insight the data no longer shows gives `DRV-RULE-NOT-FOUND`.
 
@@ -939,6 +951,12 @@ Each row carries `id`, `collection`, `kind`, `subject`, `score`, `support`, `sta
 **Rules.** An `entity` is `active` when the lower bound of the 95% Wilson interval of its repeat rate is at least 0.30, no value covers over 20% of the records (a hub) and the collection has at least 30 records. Once active it is kept until the upper bound falls below 0.20. A smaller collection gets `candidate` rows and the warning `DRV-SAMPLE-SMALL`. A field named like a credential, or whose values look like one (ADR-0042), is never read into a row. One pass reads at most 50 000 records (`DRV-SAMPLED`).
 
 **What an active rule does.** With `derive = "auto"`, every later record writes its short values of that field as `Entity` nodes of the generated graph (ADR-0041), so the graph learns the shape of the data without a `GRAPH` part. The engine re-evaluates a collection whenever its size has doubled, so the cost per write is constant. With `suggest` (the default) nothing changes until you act on the report.
+
+**Seeing the derived links.** `WITH DERIVED` adds, for the length of one query, the `HAS_<FIELD>` links that the active rules imply for records whose own graph lacks them (marked `_derived`). Nothing is stored and queries without it never change. The layer is built by the query itself, so it is never stale (`extra.derived.lag` is 0 and `FRESH` always holds); it costs one pass over the collections that have rules. `PROVE FIND ... WITH DERIVED` is refused (`EVD-SCOPE`).
+
+**Acting on rules.** `SHOW GRAPH RULES` lists them. `PIN` keeps a field an active entity rule and `DROP` retires it for good, whatever the statistics say. `DERIVE REBUILD` forgets the unpinned history and evaluates again. `REGENERATE GRAPH` (admin) rewrites the generated graph of stored records with today's rules; only a record whose graph changes gets a new version and evidence leaf.
+
+**Secrets.** A field that holds a credential-looking value in two writes is closed: nothing in it reaches the generated graph, the derived layer or an insight until an admin runs `UNMARK SECRET`. `MARK SECRET` closes one by hand; a dotted path closes its top-level field. The stored document is not changed, and graph nodes written before the field was closed stay until `REGENERATE GRAPH`. `SHOW SECRETS` lists paths, never values.
 
 `RELATED TO` lists the records that share entities with one record, nearest first. A shared node weighs `ln(1 + records / records linked to it)`, so a rare entity counts more than a common one; a direct reference counts 1. Each row says what it shares (`via`). Entities linked to over 2 000 records are ignored.
 
@@ -992,6 +1010,15 @@ RELATED TO books ID '018f...' TOP 5;
 | `DISCOVER` | discovery | read | 30 |
 | `RELATED TO` | discovery | read | 30 |
 | `PROVE INSIGHT` | discovery | write | 30 |
+| `SHOW GRAPH RULES` | discovery | read | 30 |
+| `DERIVE STATUS` | discovery | read | 30 |
+| `DERIVE REBUILD` | discovery | admin | 30 |
+| `PIN GRAPH RULE` | discovery | admin | 30 |
+| `DROP GRAPH RULE` | discovery | admin | 30 |
+| `REGENERATE GRAPH` | graph | admin | 30 |
+| `MARK SECRET` | security | admin | 30 |
+| `UNMARK SECRET` | security | admin | 30 |
+| `SHOW SECRETS` | security | admin | 30 |
 | `REINDEX` | administration | admin | 18 |
 | `COMPACT` | administration | admin | 18 |
 | `BACKUP TO` | administration | admin | 18 |

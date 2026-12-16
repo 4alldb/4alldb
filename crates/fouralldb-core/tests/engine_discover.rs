@@ -113,7 +113,11 @@ fn find<'a>(rows: &'a [Value], kind: &str, subject: &str) -> Option<&'a Value> {
 // @id TEST-INT-disc-001 @fr FR-109 @type INTEGRATION
 #[test]
 fn discover_finds_the_planted_structure_and_no_credential() {
-    let mut db = TestDb::new();
+    let mut db = TestDb::with_config(EngineConfig {
+        // Por quê (2026-12-16): the queue asserted below exists only in `auto` mode.
+        derive: DeriveMode::Auto,
+        ..EngineConfig::default()
+    });
     planted(&mut db, 240);
     let rows = discover(&mut db, "DISCOVER ON people");
     for (kind, subject) in [

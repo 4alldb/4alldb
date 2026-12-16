@@ -143,6 +143,35 @@ crate::flag::flag_enum! {
 
 /// What `EVIDENCE` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(missing_docs, reason = "documented in docs/spec/4ql.ebnf")]
+pub enum DeriveCmd {
+    Regenerate {
+        collection: Option<String>,
+    },
+    Secret {
+        collection: String,
+        path: String,
+        mark: bool,
+    },
+    ShowSecrets {
+        collection: Option<String>,
+    },
+    ShowRules {
+        collection: Option<String>,
+    },
+    Status,
+    Rebuild {
+        collection: Option<String>,
+    },
+    Rule {
+        path: String,
+        collection: String,
+        pin: bool,
+    },
+}
+
+/// `EVIDENCE` subcommands (ADR-0034).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EvidenceCmd {
     /// Mode, key, size and latest checkpoint (read).
     Status,
@@ -222,6 +251,8 @@ pub enum Cond {
         pattern: String,
         /// Offset of the pattern in the statement.
         offset: usize,
+        /// `WITH DERIVED`: the match also sees the derived layer (FR-107).
+        derived: bool,
     },
     /// `ID = value`.
     IdEq(Arg),
@@ -503,6 +534,8 @@ pub enum Stmt {
     },
     Cypher {
         text: Text,
+        /// `WITH DERIVED [FRESH]` (FR-107).
+        derived: bool,
     },
     CreateUser {
         name: String,
@@ -538,6 +571,8 @@ pub enum Stmt {
     Stats,
     /// `EVIDENCE STATUS | CHECKPOINT | CHECK [collection]` (ADR-0034).
     Evidence(EvidenceCmd),
+    /// Control of the derived layer and of the secret quarantine (FR-105..FR-108).
+    Derive(DeriveCmd),
     /// `DISCOVER [ON c] [KIND k] [TOP n]`: what the data says about itself (FR-109).
     Discover {
         collection: Option<String>,
@@ -637,6 +672,16 @@ impl Stmt {
             Stmt::Help { .. } => "HELP",
             Stmt::Stats => "STATS",
             Stmt::Evidence(_) => "EVIDENCE",
+            Stmt::Derive(c) => match c {
+                DeriveCmd::Regenerate { .. } => "REGENERATE GRAPH",
+                DeriveCmd::Secret { mark: true, .. } => "MARK SECRET",
+                DeriveCmd::Secret { .. } => "UNMARK SECRET",
+                DeriveCmd::ShowSecrets { .. } => "SHOW SECRETS",
+                DeriveCmd::ShowRules { .. } => "SHOW GRAPH RULES",
+                DeriveCmd::Status | DeriveCmd::Rebuild { .. } => "DERIVE",
+                DeriveCmd::Rule { pin: true, .. } => "PIN GRAPH RULE",
+                DeriveCmd::Rule { .. } => "DROP GRAPH RULE",
+            },
             Stmt::Discover { .. } => "DISCOVER",
             Stmt::Related { .. } => "RELATED",
             Stmt::ProveInsight { .. }

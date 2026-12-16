@@ -358,6 +358,9 @@ impl P<'_> {
             });
         }
         if self.eat_kw("DROP") {
+            if self.is_kw("GRAPH") {
+                return self.graph_rule(false);
+            }
             if self.eat_kw("DATABASE") {
                 let name = self.ident("database name")?;
                 // Destructive: the name must be repeated (DB-CONFIRM checks it matches).
@@ -402,6 +405,15 @@ impl P<'_> {
             });
         }
         if self.eat_kw("SHOW") {
+            if self.eat_kw("SECRETS") {
+                let collection = self.on_collection()?;
+                return Ok(Stmt::Derive(DeriveCmd::ShowSecrets { collection }));
+            }
+            if self.eat_kw("GRAPH") {
+                self.kw("RULES")?;
+                let collection = self.on_collection()?;
+                return Ok(Stmt::Derive(DeriveCmd::ShowRules { collection }));
+            }
             if self.eat_kw("DATABASES") {
                 return Ok(Stmt::ShowDatabases);
             }
@@ -564,7 +576,9 @@ impl P<'_> {
             });
         }
         if self.eat_kw("CYPHER") {
-            return Ok(Stmt::Cypher { text: self.text()? });
+            let text = self.text()?;
+            let derived = self.with_derived()?;
+            return Ok(Stmt::Cypher { text, derived });
         }
         if self.eat_kw("USE") {
             return Ok(Stmt::Use {
@@ -683,6 +697,41 @@ impl P<'_> {
                 id,
                 top,
             });
+        }
+        if self.eat_kw("REGENERATE") {
+            self.kw("GRAPH")?;
+            let collection = self.on_collection()?;
+            return Ok(Stmt::Derive(DeriveCmd::Regenerate { collection }));
+        }
+        let mark = self.is_kw("MARK");
+        if self.eat_kw("MARK") || self.eat_kw("UNMARK") {
+            self.kw("SECRET")?;
+            let collection = self.coll_name("collection name")?;
+            self.sym("(")?;
+            let path = self.doc_path()?.as_string();
+            self.sym(")")?;
+            return Ok(Stmt::Derive(DeriveCmd::Secret {
+                collection,
+                path,
+                mark,
+            }));
+        }
+        if self.eat_kw("DERIVE") {
+            if self.eat_kw("STATUS") {
+                return Ok(Stmt::Derive(DeriveCmd::Status));
+            }
+            self.kw("REBUILD")?;
+            let collection = if matches!(self.peek(), Some(Token { tok: Tok::Ident(s), .. }) if !is_option_kw(s))
+            {
+                Some(self.coll_name("collection name")?)
+            } else {
+                None
+            };
+            return Ok(Stmt::Derive(DeriveCmd::Rebuild { collection }));
+        }
+        let pin = self.is_kw("PIN");
+        if self.eat_kw("PIN") {
+            return self.graph_rule(pin);
         }
         if self.eat_kw("EVIDENCE") {
             let cmd = if self.eat_kw("STATUS") {
@@ -1061,6 +1110,29 @@ impl P<'_> {
             self.pos += 1;
         }
         Ok(self.src[at..end].to_owned())
+    }
+
+    /// `[ON c]`.
+    fn on_collection(&mut self) -> R<Option<String>> {
+        if self.eat_kw("ON") {
+            self.coll_name("collection name").map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// `GRAPH RULE path ON c`, after `PIN` or `DROP`.
+    fn graph_rule(&mut self, pin: bool) -> R<Stmt> {
+        self.kw("GRAPH")?;
+        self.kw("RULE")?;
+        let path = self.doc_path()?.as_string();
+        self.kw("ON")?;
+        let collection = self.coll_name("collection name")?;
+        Ok(Stmt::Derive(DeriveCmd::Rule {
+            path,
+            collection,
+            pin,
+        }))
     }
 
     fn doc_path(&mut self) -> R<DocPath> {
@@ -1479,10 +1551,25 @@ impl P<'_> {
             }
         }
         let end = self.prev().map_or(start, |t| t.at + t.len);
+        let pattern = self.src[start..end].to_owned();
+        let derived = self.with_derived()?;
         Ok(Cond::GraphMatch {
-            pattern: self.src[start..end].to_owned(),
+            pattern,
+            derived,
             offset: start,
         })
+    }
+
+    /// `[WITH DERIVED [FRESH]]`. The layer is built by the query itself, so `FRESH` holds
+    /// already; it is accepted as written.
+    fn with_derived(&mut self) -> R<bool> {
+        let next_is_derived = matches!(self.toks.get(self.pos + 1), Some(Token { tok: Tok::Ident(s), .. }) if s.eq_ignore_ascii_case("DERIVED"));
+        if !(self.is_kw("WITH") && next_is_derived) {
+            return Ok(false);
+        }
+        self.pos += 2;
+        self.eat_kw("FRESH");
+        Ok(true)
     }
 
     fn skip_group(&mut self, open: &str, close: &str) -> R<()> {

@@ -127,21 +127,35 @@ impl Table {
             let ends = text[start..]
                 .char_indices()
                 .map(|(i, c)| start + i + c.len_utf8());
+            let mut prev = start;
             for (chars, end) in ends.take_while(|e| e - start <= self.longest).enumerate() {
                 let prefix = &bytes[start..end];
+                let last = end - std::mem::replace(&mut prev, end);
                 if chars < HEADS {
                     let Some(&(from, to)) = self.heads.get(prefix) else {
                         break;
                     };
                     (lo, hi) = (from as usize, to as usize);
                 } else {
-                    lo = self.split(lo, hi, |p| p < prefix);
-                    hi = self.split(lo, hi, |p| p.starts_with(prefix));
+                    // Every piece in `lo..hi` already starts with the prefix one character
+                    // shorter, so only the new character is compared (no `memcmp` for ASCII).
+                    let known = end - start - last;
+                    if let [.., b] = *prefix
+                        && last == 1
+                    {
+                        lo = self.split(lo, hi, |p| p.get(known).is_none_or(|&x| x < b));
+                        hi = self.split(lo, hi, |p| p.get(known) == Some(&b));
+                    } else {
+                        let tail = &prefix[known..];
+                        lo = self.split(lo, hi, |p| &p[known.min(p.len())..] < tail);
+                        hi = self.split(lo, hi, |p| p[known.min(p.len())..].starts_with(tail));
+                    }
                     if lo == hi {
                         break;
                     }
                 }
-                if self.piece(lo) == prefix {
+                // The first piece of the range is the prefix itself when it is no longer.
+                if self.piece(lo).len() == prefix.len() {
                     single |= end == start + c.len_utf8();
                     let score = so_far + self.score(lo);
                     if score > best[end].0 {
@@ -185,7 +199,7 @@ fn table_dims() -> Option<usize> {
 /// set apart and every word opened by `▁`. Case and accents are kept.
 fn marked(text: &str) -> String {
     let mut spaced = String::with_capacity(text.len());
-    for c in text.nfkc() {
+    let mut space = |c: char| {
         if c.is_ascii_punctuation() {
             spaced.extend([' ', c, ' ']);
         } else if c.is_whitespace() || c.is_control() {
@@ -193,6 +207,12 @@ fn marked(text: &str) -> String {
         } else {
             spaced.push(c);
         }
+    };
+    // NFKC leaves ASCII as it is.
+    if text.is_ascii() {
+        text.chars().for_each(&mut space);
+    } else {
+        text.nfkc().for_each(&mut space);
     }
     let mut out = String::with_capacity(spaced.len() * 2);
     for word in spaced.split_whitespace() {
@@ -271,7 +291,6 @@ impl EmbeddingModel {
 
     /// Embeds `text` into a unit-length vector (a zero vector only for text without any token).
     pub fn embed(&self, text: &str) -> Vec<f32> {
-        let words = pre_tokenize(text);
         let mut acc = vec![0f32; self.dims];
         match (self.kind, table()) {
             (Kind::Table, Some(t)) => {
@@ -279,6 +298,12 @@ impl EmbeddingModel {
                     t.add_row(&mut acc, i);
                 }
                 // Words of scripts the table has no pieces for count by their characters.
+                // ASCII text has none, so it is not tokenized a second time.
+                let words = if text.is_ascii() {
+                    Vec::new()
+                } else {
+                    pre_tokenize(text)
+                };
                 let other: Vec<&String> = words
                     .iter()
                     .filter(|w| {
@@ -298,6 +323,7 @@ impl EmbeddingModel {
                 }
             }
             _ => {
+                let words = pre_tokenize(text);
                 for w in &words {
                     hash_feature(&mut acc, w, 1.0);
                     let g = ngram_vector(w, self.dims);
@@ -309,8 +335,10 @@ impl EmbeddingModel {
             }
         }
         normalize(&mut acc);
-        if acc.iter().all(|&x| x == 0.0) && !words.is_empty() {
-            hash_feature(&mut acc, &words[0], 1.0);
+        if acc.iter().all(|&x| x == 0.0)
+            && let Some(first) = pre_tokenize(text).first()
+        {
+            hash_feature(&mut acc, first, 1.0);
             normalize(&mut acc);
         }
         acc
@@ -319,6 +347,10 @@ impl EmbeddingModel {
 
 /// Lowercase without accents.
 pub(crate) fn fold(text: &str) -> String {
+    // ASCII has no accents and decomposes to itself; almost every word of a write is ASCII.
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     text.nfd()
         .filter(|c| !is_combining_mark(*c))
         .flat_map(char::to_lowercase)

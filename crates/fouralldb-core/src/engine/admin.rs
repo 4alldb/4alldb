@@ -134,6 +134,7 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
             kv::del_prefix(&tx, IX_ENTRIES, &key(&[name.as_bytes()]))?;
             kv::del(&tx, COLLECTIONS, name.as_bytes())?;
             super::vector::bump_epoch(&tx, name)?;
+            super::derive_admin::forget(&tx, name)?;
             tx.commit().map_err(kv::storage)?;
             ctx.engine.vectors.forget(name);
             Ok(out.count("deleted", ids.len() as u64).summary(
@@ -265,7 +266,7 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
             rows(&mut out, &["name", "path", "unique", "entries"], data);
             Ok(out)
         }
-        Stmt::Cypher { text } => {
+        Stmt::Cypher { text, derived } => {
             let src = ctx.bind_str(&text.arg)?;
             let base = if matches!(text.arg, crate::fql::Arg::Lit(_)) {
                 text.offset
@@ -274,9 +275,28 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
             };
             let st = cypher::parse(&src, cypher::Mode::Read).map_err(|e| cerr(e, base))?;
             let kv = kv::read(&ctx.engine.db)?;
-            let t = st
-                .run_read(&KvGraph { kv: &kv }, None, ctx.params, &ctx.graph_limits())
-                .map_err(|e| cerr(e, base))?;
+            let layer = if *derived {
+                if ctx.engine.cfg.derive == super::DeriveMode::Off {
+                    return Err(DbError::new("DRV-DISABLED", &[]));
+                }
+                Some(super::layered::build(&kv)?)
+            } else {
+                None
+            };
+            let stored = KvGraph { kv: &kv };
+            let t = match &layer {
+                Some(layer) => st.run_read(
+                    &super::layered::Layered {
+                        base: stored,
+                        layer,
+                    },
+                    None,
+                    ctx.params,
+                    &ctx.graph_limits(),
+                ),
+                None => st.run_read(&stored, None, ctx.params, &ctx.graph_limits()),
+            }
+            .map_err(|e| cerr(e, base))?;
             if t.rows.len() > ctx.engine.cfg.max_result_rows {
                 return Err(DbError::new(
                     "SRV-RESULT-LIMIT",
@@ -293,6 +313,12 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
                 .into_iter()
                 .map(|r| t.columns.iter().cloned().zip(r).collect())
                 .collect();
+            if *derived {
+                out.extra.insert(
+                    "derived".into(),
+                    json!({"lag": 0, "methods": ["profile-v1"]}),
+                );
+            }
             Ok(out)
         }
         Stmt::AlterUserPassword { name, password } => {
@@ -433,6 +459,7 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
         | Stmt::Find(_)
         | Stmt::Get { .. }
         | Stmt::Evidence(_)
+        | Stmt::Derive(_)
         | Stmt::Discover { .. }
         | Stmt::Related { .. }
         | Stmt::ProveInsight { .. }
@@ -761,6 +788,46 @@ pub type HelpTopic = (&'static str, &'static str, &'static str);
 
 /// HELP topics: syntax and example are 4QL (language-neutral); the description is in the catalog.
 pub const HELP_TOPICS: &[HelpTopic] = &[
+    (
+        "REGENERATE GRAPH",
+        "REGENERATE GRAPH [ON collection]",
+        "REGENERATE GRAPH ON books;",
+    ),
+    (
+        "SHOW GRAPH RULES",
+        "SHOW GRAPH RULES [ON collection]",
+        "SHOW GRAPH RULES ON books;",
+    ),
+    (
+        "DERIVE",
+        "DERIVE STATUS | DERIVE REBUILD [collection]",
+        "DERIVE STATUS;",
+    ),
+    (
+        "PIN GRAPH RULE",
+        "PIN GRAPH RULE path ON collection",
+        "PIN GRAPH RULE shelf ON books;",
+    ),
+    (
+        "DROP GRAPH RULE",
+        "DROP GRAPH RULE path ON collection",
+        "DROP GRAPH RULE shelf ON books;",
+    ),
+    (
+        "MARK SECRET",
+        "MARK SECRET collection (path)",
+        "MARK SECRET books (internal_ref);",
+    ),
+    (
+        "UNMARK SECRET",
+        "UNMARK SECRET collection (path)",
+        "UNMARK SECRET books (internal_ref);",
+    ),
+    (
+        "SHOW SECRETS",
+        "SHOW SECRETS [ON collection]",
+        "SHOW SECRETS;",
+    ),
     (
         "EXPORT",
         "EXPORT [scope] [WHERE condition] TO 'dir'",

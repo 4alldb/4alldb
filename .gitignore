@@ -6,7 +6,6 @@ fuzz/artifacts/
 
 # Agent/harness runtime state — not project deliverables
 .agent/
-.claude/
 .pi/
 .git/
 .ohmyrust/

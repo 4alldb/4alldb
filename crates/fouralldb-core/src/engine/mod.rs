@@ -4,14 +4,17 @@
 mod admin;
 mod autograph;
 mod derive;
+mod derive_admin;
 mod discover;
 mod discover_graph;
+mod duplicates;
 mod evidence;
 mod ext;
 mod features;
 mod group_commit;
 mod guard;
 mod host;
+mod layered;
 pub use admin::{
     HELP_TOPICS, HelpTopic, Overwrite, RestoreReport, compact_database, help_key, restore,
     restore_verified,
@@ -666,6 +669,7 @@ impl Engine {
                 discover::related(ctx, lang, collection, uid, top)
             }
             Stmt::Evidence(cmd) => evidence::run(ctx, cmd),
+            Stmt::Derive(cmd) => durable(ctx, derive_admin::run(ctx, cmd)),
             Stmt::ProveInsight { collection, id } => evidence::prove_insight(ctx, collection, id),
             Stmt::ProveRecord {
                 collection,
@@ -803,6 +807,7 @@ fn required_role(s: &crate::fql::Stmt) -> Role {
         | ProveAbsence { .. }
         | ProveFind { .. }
         | Evidence(crate::fql::EvidenceCmd::Status)
+        | Derive(crate::fql::DeriveCmd::Status | crate::fql::DeriveCmd::ShowRules { .. })
         | Set(_) => Role::Read,
         GraphWrite { force, .. } if *force => Role::Admin,
         GraphWrite { .. } => Role::Write,

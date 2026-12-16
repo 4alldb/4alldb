@@ -13,6 +13,17 @@ use fouralldb_core::engine::{DeriveMode, Engine, EngineConfig};
 
 const INS: &str = r#"INSERT INTO books DOC {"title": "A"} NOTE "Nota." "#;
 
+/// The queue exists only in `auto` mode.
+/// Por quê (2026-12-16): these tests ran with the default `suggest`, where nothing consumes the
+/// queue; the requester asked for the lightest possible INSERT, so it is no longer written there.
+fn queued() -> TestDb {
+    TestDb::with_config(EngineConfig {
+        workers: 2,
+        derive: DeriveMode::Auto,
+        ..EngineConfig::default()
+    })
+}
+
 // @id TEST-INT-found-001 @fr FR-115 @type INTEGRATION
 #[test]
 fn a_format_2_directory_is_refused_untouched_with_a_hint_to_export_and_import() {
@@ -50,7 +61,7 @@ fn a_new_directory_is_written_in_format_3() {
 // @id TEST-INT-found-003 @fr FR-107 @type INTEGRATION
 #[test]
 fn every_record_write_queues_one_change_and_a_step_drains_them_in_order() {
-    let mut db = TestDb::new();
+    let mut db = queued();
     db.books();
     let a = db.run(INS).ids[0].clone();
     let b = db.run(INS).ids[0].clone();
@@ -73,7 +84,7 @@ fn every_record_write_queues_one_change_and_a_step_drains_them_in_order() {
 // @id TEST-INT-found-004 @fr FR-107 @fr FR-03 @type INTEGRATION
 #[test]
 fn a_write_that_fails_queues_nothing() {
-    let mut db = TestDb::new();
+    let mut db = queued();
     db.books();
     db.run(INS);
     let before = db.stat("derive_pending");
@@ -84,7 +95,11 @@ fn a_write_that_fails_queues_nothing() {
 
 // @id TEST-INT-found-005 @fr FR-107 @type INTEGRATION
 #[test]
-fn with_derive_off_nothing_is_queued() {
+fn with_derive_off_or_suggest_nothing_is_queued() {
+    let mut suggest = TestDb::new();
+    suggest.books();
+    suggest.run(INS);
+    assert_eq!(suggest.stat("derive_pending"), 0);
     let mut db = TestDb::with_config(EngineConfig {
         workers: 2,
         derive: DeriveMode::Off,
@@ -98,21 +113,21 @@ fn with_derive_off_nothing_is_queued() {
 // @id TEST-INT-found-006 @fr FR-107 @fr NFR-03 @type INTEGRATION
 #[test]
 fn queued_changes_survive_a_restart_and_keep_their_order() {
-    let mut db = TestDb::new();
+    let mut db = queued();
     db.books();
     db.run(INS);
     db.run(INS);
     let mut db = db.reopen();
     assert_eq!(db.stat("derive_pending"), 2);
-    db.run(INS);
-    assert_eq!(db.stat("derive_pending"), 3);
-    assert_eq!(db.engine.derive_step(100).unwrap(), 3);
+    db.run(INS); // reopened in `suggest`: adds nothing
+    assert_eq!(db.stat("derive_pending"), 2);
+    assert_eq!(db.engine.derive_step(100).unwrap(), 2);
 }
 
 // @id TEST-INT-found-007 @fr FR-107 @type INTEGRATION
 #[test]
 fn dropping_a_collection_queues_a_change_per_record() {
-    let mut db = TestDb::new();
+    let mut db = queued();
     db.books();
     db.run(INS);
     db.run(INS);
@@ -125,7 +140,7 @@ fn dropping_a_collection_queues_a_change_per_record() {
 // Inventory of write paths: every statement that changes a record queues exactly one change.
 #[test]
 fn every_kind_of_update_queues_a_change() {
-    let mut db = TestDb::new();
+    let mut db = queued();
     db.books();
     let a = db.run(INS).ids[0].clone();
     db.engine.derive_step(100).unwrap();
@@ -147,7 +162,7 @@ fn every_kind_of_update_queues_a_change() {
 // @id TEST-INT-found-009 @fr FR-107 @type INTEGRATION
 #[test]
 fn a_statement_that_matches_nothing_queues_nothing() {
-    let mut db = TestDb::new();
+    let mut db = queued();
     db.books();
     db.run(INS);
     db.engine.derive_step(100).unwrap();

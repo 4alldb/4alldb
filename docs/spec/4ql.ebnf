@@ -14,7 +14,7 @@ core_statement  = create_collection | alter_collection | drop_collection | show_
                 | alter_user
                 | create_token | revoke_token | show_tokens
                 | set_session | help | stats | reindex | compact | backup
-                | evidence_stmt | prove_stmt | discover_stmt | related_stmt ;
+                | evidence_stmt | prove_stmt | discover_stmt | related_stmt | derive_stmt ;
 
 (* Collections and indexes *)
 create_collection = "CREATE" , "COLLECTION" , [ "IF" , "NOT" , "EXISTS" ] , ident , [ compression ] ;
@@ -31,6 +31,13 @@ compression       = "COMPRESSION" , ( "none" | "fast" | "balanced" | "high" | "u
 (* Records *)
 discover_stmt    = "DISCOVER" , [ "ON" , ident ] , [ "KIND" , ident ] , [ "TOP" , int_or_param ] ;     (* FR-109 *)
 related_stmt     = "RELATED" , "TO" , ident , "ID" , text_or_param , [ "TOP" , int_or_param ] ;        (* FR-110 *)
+derive_stmt      = ( "REGENERATE" , "GRAPH" , [ "ON" , ident ] )                              (* FR-105, admin *)
+                 | ( ( "MARK" | "UNMARK" ) , "SECRET" , ident , "(" , doc_path , ")" )         (* FR-106, admin *)
+                 | ( "SHOW" , "SECRETS" , [ "ON" , ident ] )
+                 | ( "SHOW" , "GRAPH" , "RULES" , [ "ON" , ident ] )                            (* FR-111 *)
+                 | ( "DERIVE" , ( "STATUS" | ( "REBUILD" , [ ident ] ) ) )
+                 | ( ( "PIN" | "DROP" ) , "GRAPH" , "RULE" , doc_path , "ON" , ident ) ;
+with_derived     = "WITH" , "DERIVED" , [ "FRESH" ] ;                                          (* FR-107 *)
 evidence_stmt    = "EVIDENCE" , ( "STATUS" | "CHECKPOINT" | ( "CHECK" , [ ident ] ) ) ;     (* ADR-0034 *)
 prove_stmt       = "PROVE" , ( ( "INSIGHT" , text_or_param , "ON" , ident )
                               | ( "RECORD" , "FROM" , ident , "ID" , text_or_param , [ "WITH" , "PAYLOAD" ] )
@@ -55,7 +62,7 @@ delete          = "DELETE" , "FROM" , scope , target , [ "EXPECT" , int_or_param
 graph_write     = "GRAPH" , "WRITE" , text_or_param , [ "EXPECT" , int_or_param ] , [ "MAX" , int_or_param ] , [ "FORCE" ] ;   (* FR-72 *)
 fetch_binary    = "FETCH" , "BINARY" , "FROM" , ident , "ID" , text_or_param ,
                   [ "RANGE" , int_or_param , ".." , int_or_param ] , [ "TO" , text_or_param ] ;
-cypher          = "CYPHER" , text_or_param ;
+cypher          = "CYPHER" , text_or_param , [ with_derived ] ;
 
 target          = ( "ID" , text_or_param ) | ( "WHERE" , condition ) | "ALL" ;
 update_action   = ( "SET" , doc_path_ref , "=" , value )
@@ -81,7 +88,7 @@ doc_cond        = doc_path_ref , ( comparator , value
                                  | "CONTAINS" , value
                                  | "EXISTS" ) ;
 note_cond       = "NOTE" , "NEAR" , text_or_param , [ "USING" , ( "HYBRID" | "VECTOR" | "LEXICAL" ) ] , [ "MIN" , "SCORE" , number_or_param ] , [ "TOP" , int_or_param ] ;
-graph_cond      = "GRAPH" , "MATCH" , cypher_pattern ;        (* pattern must reference self *)
+graph_cond      = "GRAPH" , "MATCH" , cypher_pattern , [ with_derived ] ;   (* pattern must reference self *)
 comparator      = "=" | "!=" | "<" | "<=" | ">" | ">=" ;
 
 (* Users and tokens *)

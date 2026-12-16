@@ -8,10 +8,6 @@ use crate::cypher::{Dir, GraphDelta, GraphSource, NodeData, RelData, Uuid};
 use serde_json::{Map, Value, json};
 
 crate::flag::flag_enum! {
-    /// Whether an index entry is written or removed.
-    enum IndexOp { /** Remove the entries. */ Remove, /** Write the entries. */ Insert }
-}
-crate::flag::flag_enum! {
     /// Whether the record's anchor node survives `remove_owned`.
     pub(crate) enum AnchorMode { /** The anchor goes too. */ Remove, /** The anchor stays. */ Keep }
 }
@@ -156,54 +152,44 @@ fn prop_value(v: &Value) -> Option<Vec<u8>> {
         }
     }
 }
-fn index_node(
-    tx: &redb::WriteTransaction,
-    id: u64,
-    n: &NodeData,
-    op: IndexOp,
-) -> Result<(), DbError> {
+/// Label and property index entries of a node, as (table, key).
+fn index_keys(id: u64, n: &NodeData) -> Vec<(bool, Vec<u8>)> {
     let idk = id_key(id);
+    let mut out = Vec::new();
     for l in &n.labels {
-        let k = key(&[l.as_bytes(), &idk]);
-        if op.is_on() {
-            kv::put(tx, LABEL_IX, &k, &[])?
-        } else {
-            kv::del(tx, LABEL_IX, &k)?
-        }
+        out.push((false, key(&[l.as_bytes(), &idk])));
         for (pk, pv) in &n.props {
             if let Some(enc) = prop_value(pv) {
-                let k = key(&[l.as_bytes(), pk.as_bytes(), &enc, &idk]);
-                if op.is_on() {
-                    kv::put(tx, PROP_IX, &k, &[])?
-                } else {
-                    kv::del(tx, PROP_IX, &k)?
-                }
+                out.push((true, key(&[l.as_bytes(), pk.as_bytes(), &enc, &idk])));
             }
         }
     }
-    Ok(())
+    out
+}
+fn index_table(prop: bool) -> kv::Tbl {
+    if prop { PROP_IX } else { LABEL_IX }
 }
 pub(crate) fn put_node(tx: &redb::WriteTransaction, id: u64, n: &NodeData) -> Result<(), DbError> {
     let old = KvGraph { kv: tx }.node(id);
-    if let Some(o) = &old {
-        index_node(tx, id, o, IndexOp::Remove)?;
-        if let Some(prev) = o.owner {
-            kv::del(
-                tx,
-                OWNED,
-                &key(&[&prev.into_bytes(), &[KIND_NODE], &id_key(id)]),
-            )?;
+    // Only what changed is written: rewriting a node usually keeps most of its index entries.
+    let had = old.as_ref().map(|o| index_keys(id, o)).unwrap_or_default();
+    let has = index_keys(id, n);
+    for (prop, k) in had.iter().filter(|e| !has.contains(e)) {
+        kv::del(tx, index_table(*prop), k)?;
+    }
+    let owned = |o: Uuid| key(&[&o.into_bytes(), &[KIND_NODE], &id_key(id)]);
+    let prev = old.as_ref().and_then(|o| o.owner);
+    if prev != n.owner {
+        if let Some(o) = prev {
+            kv::del(tx, OWNED, &owned(o))?;
+        }
+        if let Some(o) = n.owner {
+            kv::put(tx, OWNED, &owned(o), &[])?;
         }
     }
     kv::json_put(tx, NODES, &id_key(id), &node_to_json(n))?;
-    index_node(tx, id, n, IndexOp::Insert)?;
-    if let Some(o) = n.owner {
-        kv::put(
-            tx,
-            OWNED,
-            &key(&[&o.into_bytes(), &[KIND_NODE], &id_key(id)]),
-            &[],
-        )?;
+    for (prop, k) in has.iter().filter(|e| !had.contains(e)) {
+        kv::put(tx, index_table(*prop), k, &[])?;
     }
     bump(tx, "next_node_id", id + 1)
 }
@@ -266,7 +252,9 @@ pub(crate) fn delete_node(tx: &redb::WriteTransaction, id: u64) -> Result<(), Db
     {
         delete_rel(tx, rid)?;
     }
-    index_node(tx, id, &n, IndexOp::Remove)?;
+    for (prop, k) in index_keys(id, &n) {
+        kv::del(tx, index_table(prop), &k)?;
+    }
     if let Some(o) = n.owner {
         kv::del(
             tx,

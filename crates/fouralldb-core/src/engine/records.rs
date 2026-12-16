@@ -83,7 +83,7 @@ fn doc_err(e: doc::DocError) -> DbError {
 }
 
 /// A validated, embedded note.
-struct PreparedNote {
+pub(crate) struct PreparedNote {
     text: String,
     passages: Vec<Passage>,
 }
@@ -629,7 +629,7 @@ fn index_entries(
     Ok(out)
 }
 
-fn index_put(
+pub(crate) fn index_put(
     tx: &redb::WriteTransaction,
     coll: &str,
     id: Uuid,
@@ -798,9 +798,12 @@ pub(crate) fn insert(
             (Some(_), true) => autograph::Mode::Off,
         };
         let promoted = super::discover::promoted_paths(&tx, ctx.engine, coll);
+        super::derive_admin::observe(&tx, coll, &d)?;
+        let secret = super::derive_admin::quarantined(&tx, coll)?;
         let opts = autograph::Opts {
             mode,
             promoted: &promoted,
+            secret: &secret,
         };
         autograph::run(&tx, id, anchor, coll, &d, &p.note.text, &opts)?;
         index_put(&tx, coll, id, &d)?;
@@ -867,7 +870,7 @@ pub(crate) fn insert(
 
 /// Recomputes the generated part of a record's graph after its document, note or graph changed
 /// (FR-105). A record stored without the marker (`_graph`) is left as it is.
-fn refresh_generated(
+pub(crate) fn refresh_generated(
     tx: &redb::WriteTransaction,
     id: Uuid,
     coll: &str,
@@ -907,9 +910,11 @@ fn refresh_generated(
             .unwrap_or_default(),
     };
     let promoted = super::discover::promoted_paths(tx, e, coll);
+    let secret = super::derive_admin::quarantined(tx, coll)?;
     let opts = autograph::Opts {
         mode,
         promoted: &promoted,
+        secret: &secret,
     };
     autograph::run(tx, id, anchor, coll, d, &text, &opts)
 }
@@ -939,7 +944,7 @@ enum Compiled {
     Contains(DocPath, Value),
     Exists(DocPath),
     Near(usize),
-    Graph(cypher::Statement),
+    Graph(cypher::Statement, Option<super::layered::Layer>),
     Id(Uuid),
 }
 
@@ -1031,11 +1036,23 @@ fn compile(
             near.push(hits.into_iter().collect());
             Compiled::Near(near.len() - 1)
         }
-        Cond::GraphMatch { pattern, offset } => {
+        Cond::GraphMatch {
+            pattern,
+            offset,
+            derived,
+        } => {
             let src = format!("MATCH {pattern} RETURN 1 LIMIT 1");
             let st = cypher::parse(&src, cypher::Mode::Read)
                 .map_err(|e| cypher_err(e, offset.saturating_sub(6)))?;
-            Compiled::Graph(st)
+            let layer = if *derived {
+                if ctx.engine.cfg.derive == super::DeriveMode::Off {
+                    return Err(DbError::new("DRV-DISABLED", &[]));
+                }
+                Some(super::layered::build(kv)?)
+            } else {
+                None
+            };
+            Compiled::Graph(st, layer)
         }
     })
 }
@@ -1212,18 +1229,25 @@ fn eval(
         Compiled::Exists(p) => !cond_vals(kv, id, d, p)?.is_empty(),
         Compiled::Near(i) => near[*i].contains_key(&id),
         Compiled::Id(x) => *x == id,
-        Compiled::Graph(st) => {
+        Compiled::Graph(st, layer) => {
             let Some(anchor) = graph::anchor_of(kv, id)? else {
                 return Ok(false);
             };
-            let t = st
-                .run_read(
-                    &KvGraph { kv },
-                    Some(anchor),
+            let stored = KvGraph { kv };
+            let (anchor_id, limits) = (Some(anchor), ctx.graph_limits());
+            let t = match layer {
+                Some(layer) => st.run_read(
+                    &super::layered::Layered {
+                        base: stored,
+                        layer,
+                    },
+                    anchor_id,
                     ctx.params,
-                    &ctx.graph_limits(),
-                )
-                .map_err(|e| cypher_err(e, 0))?;
+                    &limits,
+                ),
+                None => st.run_read(&stored, anchor_id, ctx.params, &limits),
+            }
+            .map_err(|e| cypher_err(e, 0))?;
             !t.rows.is_empty()
         }
     })
@@ -1912,6 +1936,9 @@ pub(crate) fn update(
                 .collect();
             doc::validate_user(Value::Object(user_part), &ctx.engine.cfg.doc_limits)
                 .map_err(doc_err)?;
+            if doc_changed {
+                super::derive_admin::observe(&tx, coll, &d)?;
+            }
             if doc_changed || graph_changed || note.is_some() {
                 refresh_generated(
                     &tx,

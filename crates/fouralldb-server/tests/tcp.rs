@@ -904,7 +904,8 @@ async fn an_external_binary_store_in_the_configuration_stops_the_community_serve
 // @id TEST-INT-found-010 @fr FR-107 @type INTEGRATION
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_server_drains_the_change_queue_in_the_background() {
-    let (r, _dir) = server().await;
+    // Por quê (2026-12-16): the queue exists only with `derive = "auto"`.
+    let (r, _dir) = server_with(|c| c.derive = "auto".into()).await;
     let mut c = admin(&r).await;
     q(&mut c, "CREATE COLLECTION notes").await;
     q(&mut c, "INSERT INTO notes DOC {\"t\": 1} NOTE 'n'").await;

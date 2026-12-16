@@ -36,7 +36,9 @@ pub(crate) fn enqueue(
     id: Uuid,
     op: &str,
 ) -> Result<(), DbError> {
-    if mode == DeriveMode::Off {
+    // The only consumer re-evaluates rules, which happens in `auto` alone: elsewhere a row would
+    // be written by the insert and deleted later for nothing.
+    if mode != DeriveMode::Auto {
         return Ok(());
     }
     let seq = counter(tx, SEQ)? + 1;
@@ -59,13 +61,14 @@ impl Engine {
     /// the derived layer hook in here; the queue itself is the contract (a row leaves only in
     /// the transaction that processed it).
     pub fn derive_step(&self, max: usize) -> Result<usize, DbError> {
+        // An empty queue costs a read, not a turn on the writer's lock.
+        if kv::read(&self.db)?.count(DV_QUEUE).map_or(true, |n| n == 0) {
+            return Ok(0);
+        }
         let _guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
         let tx = self.db.begin_write().map_err(kv::storage)?;
         let rows: Vec<(Vec<u8>, Vec<u8>)> = tx.scan(DV_QUEUE, &[])?.into_iter().take(max).collect();
         let batch: Vec<Vec<u8>> = rows.iter().map(|(k, _)| k.clone()).collect();
-        if batch.is_empty() {
-            return Ok(0);
-        }
         // A collection that has doubled since its last pass gets its rules re-evaluated (auto mode).
         let touched: std::collections::BTreeSet<String> = rows
             .iter()

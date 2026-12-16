@@ -73,6 +73,8 @@ pub(crate) enum Mode {
 pub(crate) struct Opts<'a> {
     pub mode: Mode,
     pub promoted: &'a HashSet<String>,
+    /// Fields closed by the secret quarantine.
+    pub secret: &'a HashSet<String>,
 }
 
 /// A generated element.
@@ -101,14 +103,14 @@ pub(crate) struct Declared {
     pub(crate) keys: HashSet<String>,
 }
 
-fn key_of(text: &str) -> String {
+pub(crate) fn key_of(text: &str) -> String {
     crate::embed::fold(text.trim().trim_matches(|c: char| c.is_ascii_punctuation()))
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-fn short_text(s: &str) -> bool {
+pub(crate) fn short_text(s: &str) -> bool {
     let t = s.trim();
     !t.is_empty()
         && t.chars().count() <= MAX_CHARS
@@ -117,7 +119,7 @@ fn short_text(s: &str) -> bool {
         && crate::secrets::value_signal(t).is_none()
 }
 
-fn rel_type(path: &str) -> Option<String> {
+pub(crate) fn rel_type(path: &str) -> Option<String> {
     let t: String = crate::embed::fold(path)
         .chars()
         .map(|c| {
@@ -360,6 +362,14 @@ pub(crate) fn run(
 ) -> Result<(), DbError> {
     let (mode, promoted) = (opts.mode, opts.promoted);
     clear(tx, rec, anchor)?;
+    let open: Map<String, Value> = doc
+        .iter()
+        .filter(|(k, _)| !opts.secret.contains(*k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let doc = &open;
+    // The anchor is written once, after its relations: label and markers together.
+    let mut label = None;
     if mode != Mode::Off {
         let declared = declared_of(tx, anchor);
         let exists = |id: Uuid| {
@@ -370,13 +380,7 @@ pub(crate) fn run(
         };
         for item in plan(coll, doc, note, &declared, &exists, rec, promoted) {
             match item {
-                Item::Label(l) => {
-                    let g = KvGraph { kv: tx };
-                    if let Some(mut n) = g.node(anchor) {
-                        n.labels.push(l);
-                        graph::put_node(tx, anchor, &n)?;
-                    }
-                }
+                Item::Label(l) => label = Some(l),
                 Item::Refers { to, field } => put_rel(tx, rec, anchor, to, "REFERS_TO", &field)?,
                 Item::Node {
                     rel,
@@ -394,6 +398,7 @@ pub(crate) fn run(
     }
     let g = KvGraph { kv: tx };
     if let Some(mut n) = g.node(anchor) {
+        n.labels.extend(label);
         let how = match mode {
             Mode::Auto => "auto",
             Mode::Complement => "user+auto",

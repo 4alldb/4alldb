@@ -10,7 +10,7 @@ use super::kv::{
 use super::records::{collection, load_doc, record_ids};
 use super::{Ctx, DbError, Engine, Outcome};
 use crate::cypher::{GraphSource, Uuid};
-use crate::fql::{Arg, EvidenceCmd, Find};
+use crate::fql::{Arg, Cond, EvidenceCmd, Find};
 use fouralldb_evidence::bundle::{
     Bundle, RecordProof, Snapshot, Witness, insight_hash, insight_payload, leaf_payload,
     tombstone_payload,
@@ -143,8 +143,8 @@ fn cur_key(coll: &str, id: Uuid) -> Vec<u8> {
 }
 
 /// Everything a record commits to, as the verifier will recompute it.
-struct Computed {
-    hash: Hash,
+pub(crate) struct Computed {
+    pub(crate) hash: Hash,
     witness: Witness,
 }
 
@@ -230,7 +230,12 @@ fn owned_graph(kv: &dyn Kv, id: Uuid) -> Result<Value, DbError> {
     Ok(graph_value(node_values, rel_values))
 }
 
-fn compute(kv: &dyn Kv, coll: &str, id: Uuid, d: &Map<String, Value>) -> Result<Computed, DbError> {
+pub(crate) fn compute(
+    kv: &dyn Kv,
+    coll: &str,
+    id: Uuid,
+    d: &Map<String, Value>,
+) -> Result<Computed, DbError> {
     let note = kv
         .get(super::kv::NOTES, &id.into_bytes())?
         .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -496,8 +501,19 @@ pub(crate) fn prove_record(
     Ok(with_bundle(Outcome::new(ctx.verbosity), b, 1))
 }
 
+/// Whether a condition reads the derived layer, which a proof of inclusion does not cover.
+fn reads_derived(c: &Cond) -> bool {
+    match c {
+        Cond::GraphMatch { derived, .. } => *derived,
+        Cond::And(v) | Cond::Or(v) => v.iter().any(reads_derived),
+        Cond::Not(x) => reads_derived(x),
+        _ => false,
+    }
+}
+
 pub(crate) fn prove_find(ctx: &Ctx<'_>, f: &Find, payload: bool) -> Result<Outcome, DbError> {
-    let Some(coll) = f.scope.one().filter(|_| f.kind.is_none()) else {
+    let derived = f.filter.as_ref().is_some_and(reads_derived);
+    let Some(coll) = f.scope.one().filter(|_| f.kind.is_none() && !derived) else {
         return Err(DbError::new("EVD-SCOPE", &[]));
     };
     state(ctx)?;

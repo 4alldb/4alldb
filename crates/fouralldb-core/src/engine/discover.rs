@@ -34,7 +34,7 @@ const MAX_ITEMS: usize = 12;
 const MAX_PAIRS: usize = 20_000;
 
 /// The kinds a report may hold, in the order they are listed.
-pub(crate) const KINDS: [&str; 16] = [
+pub(crate) const KINDS: [&str; 17] = [
     "entity",
     "identifier",
     "property",
@@ -51,6 +51,7 @@ pub(crate) const KINDS: [&str; 16] = [
     "bridge",
     "topic",
     "affinity",
+    "duplicate",
 ];
 
 fn wilson(k: f64, n: f64) -> (f64, f64) {
@@ -119,6 +120,7 @@ fn date_like(s: &str) -> bool {
 /// One pass over `coll`: exact counts per field, with credentials left out before anything is
 /// stored (ADR-0042).
 fn profile(kv: &dyn Kv, coll: &str) -> Result<Profile, DbError> {
+    let secret = super::derive_admin::quarantined(kv, coll)?;
     let ids = record_ids(kv, coll)?;
     let mut p = Profile {
         n: 0,
@@ -133,7 +135,7 @@ fn profile(kv: &dyn Kv, coll: &str) -> Result<Profile, DbError> {
         p.n += 1;
         let mut mine: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (k, v) in d.iter().filter(|(k, _)| !k.starts_with('_')) {
-            if crate::secrets::path_is_secret(k) {
+            if crate::secrets::path_is_secret(k) || secret.contains(k) {
                 continue;
             }
             let (values, is_list): (Vec<&str>, bool) = match v {
@@ -549,6 +551,11 @@ fn cooccurrence(p: &Profile, found: &[Insight]) -> Vec<Insight> {
     out
 }
 
+/// A rule an admin pinned or dropped: statistics no longer change it.
+pub(crate) fn held(rule: &Value) -> bool {
+    rule["pinned"] == true || rule["dropped"] == true
+}
+
 /// Stores the state of every rule; a field that stopped qualifying is dropped.
 pub(crate) fn store(
     tx: &redb::WriteTransaction,
@@ -557,7 +564,14 @@ pub(crate) fn store(
     e: &Engine,
 ) -> Result<(), DbError> {
     let mut keep = HashSet::new();
-    for (path, kind, state, evidence) in &r.rules {
+    let fixed: HashSet<String> = tx
+        .scan(DV_RULES, &kv::key(&[coll.as_bytes()]))?
+        .into_iter()
+        .filter(|(_, v)| serde_json::from_slice(v).is_ok_and(|v| held(&v)))
+        .filter_map(|(k, _)| Some(String::from_utf8_lossy(kv::split(&k).get(1)?).into_owned()))
+        .collect();
+    keep.extend(fixed.iter().cloned());
+    for (path, kind, state, evidence) in r.rules.iter().filter(|r| !fixed.contains(&r.0)) {
         keep.insert(path.clone());
         kv::json_put(
             tx,
@@ -653,6 +667,11 @@ fn report(
         let vi = e.map(|x| x.vector_index());
         r.insights
             .extend(super::discover_graph::insights(kv, coll, &ids, vi)?);
+    }
+    if kind.is_none_or(|k| k == "duplicate") {
+        let mut ids = record_ids(kv, coll)?;
+        ids.truncate(MAX_SCAN);
+        r.insights.extend(super::duplicates::insights(kv, &ids)?);
     }
     Ok(r)
 }

@@ -34,7 +34,7 @@ const MAX_ITEMS: usize = 12;
 const MAX_PAIRS: usize = 20_000;
 
 /// The kinds a report may hold, in the order they are listed.
-pub(crate) const KINDS: [&str; 13] = [
+pub(crate) const KINDS: [&str; 16] = [
     "entity",
     "identifier",
     "property",
@@ -44,10 +44,13 @@ pub(crate) const KINDS: [&str; 13] = [
     "dependency",
     "cooccurrence",
     "anomaly",
+    "burst",
     "community",
     "hotspot",
     "link",
     "bridge",
+    "topic",
+    "affinity",
 ];
 
 fn wilson(k: f64, n: f64) -> (f64, f64) {
@@ -341,6 +344,7 @@ pub(crate) fn evaluate(kv: &dyn Kv, coll: &str) -> Result<Report, DbError> {
     }
     insights.extend(dependencies(&p, &scalar_cat));
     insights.extend(cooccurrence(&p, &insights));
+    insights.extend(bursts(&p, &insights));
     insights.sort_by(|a, b| {
         let ka = KINDS.iter().position(|k| *k == a.kind);
         let kb = KINDS.iter().position(|k| *k == b.kind);
@@ -355,6 +359,71 @@ pub(crate) fn evaluate(kv: &dyn Kv, coll: &str) -> Result<Report, DbError> {
         sampled: p.sampled,
         rules,
     })
+}
+
+/// The same-size windows the records are split into by creation order; a value that appears far
+/// more in the last one than its earlier average is a burst.
+const BURST_WINDOWS: usize = 5;
+const BURST_Z: f64 = 3.0;
+const MIN_BURST_LAST: u64 = 3;
+const MIN_BURST_TOTAL: u64 = 8;
+
+/// Sudden spike of one value over the newest records (ADR-0043: EWMA z-score; the windows follow
+/// the creation order, which is what an incremental worker sees).
+fn bursts(p: &Profile, found: &[Insight]) -> Vec<Insight> {
+    let eligible: HashSet<&str> = found
+        .iter()
+        .filter(|i| i.kind == "entity" && i.state == Some("active"))
+        .map(|i| i.subject.as_str())
+        .collect();
+    if p.items.len() < BURST_WINDOWS * 6 {
+        return Vec::new();
+    }
+    let window = |i: usize| i * BURST_WINDOWS / p.items.len();
+    let mut counts: HashMap<&str, [u64; BURST_WINDOWS]> = HashMap::new();
+    for (i, rec) in p.items.iter().enumerate() {
+        for (k, vals) in rec {
+            if !eligible.contains(k.as_str()) {
+                continue;
+            }
+            for v in vals {
+                let c = counts.entry(v.as_str()).or_default();
+                c[window(i)] += 1;
+            }
+        }
+    }
+    let last = BURST_WINDOWS - 1;
+    let mut out: Vec<Insight> = counts
+        .iter()
+        .filter(|(_, c)| c.iter().sum::<u64>() >= MIN_BURST_TOTAL && c[last] >= MIN_BURST_LAST)
+        .filter_map(|(v, c)| {
+            let early = &c[..last];
+            let mean = early.iter().sum::<u64>() as f64 / early.len() as f64;
+            let var = early
+                .iter()
+                .map(|x| (*x as f64 - mean).powi(2))
+                .sum::<f64>()
+                / early.len() as f64;
+            let std = var.sqrt().max(1.0);
+            let z = (c[last] as f64 - mean) / std;
+            (z >= BURST_Z).then(|| Insight {
+                kind: "burst",
+                subject: (*v).to_owned(),
+                score: round3(z / (z + 1.0)),
+                support: c[last],
+                state: None,
+                method: "ewma-v1",
+            })
+        })
+        .collect();
+    out.sort_by(|x, y| {
+        y.score
+            .total_cmp(&x.score)
+            .then(y.support.cmp(&x.support))
+            .then(x.subject.cmp(&y.subject))
+    });
+    out.truncate(10);
+    out
 }
 
 /// `A -> B`: in (almost) every record the value of A fixes the value of B.
@@ -565,14 +634,25 @@ fn content(coll: &str, i: &Insight, as_of: u64) -> Value {
     })
 }
 
-/// One pass plus, when asked for, the patterns in the shape of the graph.
-fn report(kv: &dyn Kv, coll: &str, kind: Option<&str>) -> Result<Report, DbError> {
+/// One pass plus, when asked for, the shape of the ties and of the notes.
+fn report(
+    kv: &dyn Kv,
+    coll: &str,
+    kind: Option<&str>,
+    e: Option<&Engine>,
+) -> Result<Report, DbError> {
     let mut r = evaluate(kv, coll)?;
-    if kind.is_none_or(|k| matches!(k, "community" | "hotspot" | "link" | "bridge")) {
+    if kind.is_none_or(|k| {
+        matches!(
+            k,
+            "community" | "hotspot" | "link" | "bridge" | "topic" | "affinity"
+        )
+    }) {
         let mut ids = record_ids(kv, coll)?;
         ids.truncate(MAX_SCAN);
+        let vi = e.map(|x| x.vector_index());
         r.insights
-            .extend(super::discover_graph::insights(kv, coll, &ids)?);
+            .extend(super::discover_graph::insights(kv, coll, &ids, vi)?);
     }
     Ok(r)
 }
@@ -588,7 +668,7 @@ pub(crate) fn insight(
     }
     let rtx = kv::read(&ctx.engine.db)?;
     collection(&rtx, coll)?;
-    let r = report(&rtx, coll, None)?;
+    let r = report(&rtx, coll, None, Some(ctx.engine))?;
     Ok(r.insights
         .iter()
         .find(|i| insight_id(coll, i) == id)
@@ -632,7 +712,7 @@ pub(crate) fn discover(
     let mut rows = Vec::new();
     let mut small = Vec::new();
     for name in &names {
-        let r = report(&rtx, name, kind)?;
+        let r = report(&rtx, name, kind, Some(ctx.engine))?;
         if r.small {
             small.push(format!("{name} ({})", r.n));
         }

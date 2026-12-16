@@ -572,6 +572,11 @@ impl Engine {
         self.vectors.status(coll).map(str::to_owned)
     }
 
+    /// The vector index, for discovery passes that reuse the stored passages.
+    pub(crate) fn vector_index(&self) -> &vector::VectorIndex {
+        &self.vectors
+    }
+
     /// Takes the single write lock, saying so when another statement held it for long: that wait
     /// is otherwise indistinguishable from a slow disk.
     pub(crate) fn write_guard(&self) -> std::sync::MutexGuard<'_, ()> {

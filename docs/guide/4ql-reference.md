@@ -922,12 +922,15 @@ RELATED TO <collection> ID <id|$param> [TOP <n>]
 | `dependency` | `A -> B`: the value of A fixes the value of B in at least 99% of the records |
 | `cooccurrence` | `a ~ b`: two values appear together far more than chance (normalized PMI of at least 0.5, in 5 records or more) |
 | `anomaly` | `a ~ b` with a negative score: two values that appear together far less than chance — a rare combination |
+| `burst` | a value that appears in far more of the newest records than its earlier average |
 | `community` | records that hold together by the entities they share (label propagation), named by up to three of them; `score` is the share of their ties that stays inside |
 | `hotspot` | the three most connected records (PageRank) |
 | `link` | pairs that share no entity but at least three neighbours (Adamic-Adar) |
 | `bridge` | a record holding the graph together: without it, its neighbourhood splits into parts (Tarjan) |
+| `topic` | records whose notes read alike (their vectors), named by their top terms |
+| `affinity` | two records whose notes read alike though the graph ties neither to the other |
 
-The last four read the shape of the graph: two records are tied by each entity they share, rarer ones weighing more, and each record keeps its 32 strongest ties. They need 30 records.
+The last six read the shape of the graph and of the notes: two records are tied by each entity they share, rarer ones weighing more, and each record keeps its 32 strongest ties. They need 30 records.
 
 **Proving an insight.** `PROVE INSIGHT <id|$param> ON <collection>` (role write: it appends a leaf) takes the `id` of a row and returns a bundle of level `L2d`, scope `derived-committed`, that `4alldb verify` checks offline: the engine reported this insight, computed by this method from the data at that time, and it has not been altered. It does **not** say the pattern is real or causal. An insight the data no longer shows gives `DRV-RULE-NOT-FOUND`.
 

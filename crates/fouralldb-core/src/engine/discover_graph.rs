@@ -9,8 +9,11 @@ use super::DbError;
 use super::discover::Insight;
 use super::graph::{self, KvGraph};
 use super::kv::Kv;
+use super::lexical;
 use super::records::{label_of, load_doc};
+use super::vector::{self, VectorIndex};
 use crate::cypher::{Dir, GraphSource, Uuid};
+use crate::fql::NearMode;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Strongest ties kept per record.
@@ -25,6 +28,12 @@ const DAMPING: f64 = 0.85;
 const MIN_COMMUNITY: usize = 5;
 const MAX_REPORTED: usize = 10;
 const MAX_PAIRS: usize = 100_000;
+/// Records the vector-driven passes (topics, affinity) read at most.
+const MAX_VECTOR_SCAN: usize = 2_000;
+/// Neighbours kept per record in the k-NN graph of the notes.
+const KNN: usize = 6;
+/// Cosine two notes need before they read alike.
+const AFFINITY_MIN: f32 = 0.80;
 
 fn round3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
@@ -115,13 +124,20 @@ fn build(kv: &dyn Kv, ids: &[Uuid]) -> Result<Ties, DbError> {
 /// broken by the smallest label, and records are visited in order, so the result is the same
 /// every time.
 fn communities(t: &Ties) -> Vec<usize> {
-    let n = t.ids.len();
+    propagate(&t.near)
+}
+
+/// Label propagation over an adjacency list: every record takes the label that weighs most among
+/// its ties; ties break by the smallest label, and records are visited in order, so the result is
+/// the same every time.
+fn propagate(adj: &[Vec<(usize, f64)>]) -> Vec<usize> {
+    let n = adj.len();
     let mut label: Vec<usize> = (0..n).collect();
     for _ in 0..LPA_ROUNDS {
         let mut changed = false;
         for i in 0..n {
             let mut w: BTreeMap<usize, f64> = BTreeMap::new();
-            for (j, x) in &t.near[i] {
+            for (j, x) in &adj[i] {
                 *w.entry(label[*j]).or_insert(0.0) += x;
             }
             let best = w
@@ -245,19 +261,34 @@ fn label_for(kv: &dyn Kv, coll: &str, id: Uuid) -> String {
         .unwrap_or_else(|| id.to_string()[..8].to_owned())
 }
 
-/// The community, hotspot and link insights of `coll`.
-pub(crate) fn insights(kv: &dyn Kv, coll: &str, ids: &[Uuid]) -> Result<Vec<Insight>, DbError> {
+/// Every shape insight of `coll`: the patterns of the ties, of the note topics and affinities.
+pub(crate) fn insights(
+    kv: &dyn Kv,
+    coll: &str,
+    ids: &[Uuid],
+    vi: Option<&VectorIndex>,
+) -> Result<Vec<Insight>, DbError> {
     if ids.len() < MIN_GRAPH {
         return Ok(Vec::new());
     }
     let t = build(kv, ids)?;
-    if t.near.iter().all(Vec::is_empty) {
-        return Ok(Vec::new());
+    let mut out = shape(kv, coll, &t)?;
+    if let Some(vi) = vi {
+        out.extend(topics(kv, coll, ids, vi)?);
+        out.extend(affinity(kv, coll, ids, vi, &t));
     }
+    Ok(out)
+}
+
+/// Patterns in the shape of the ties: communities, hotspots, latent links and bridges.
+fn shape(kv: &dyn Kv, coll: &str, t: &Ties) -> Result<Vec<Insight>, DbError> {
     let mut out = Vec::new();
+    if t.near.iter().all(Vec::is_empty) {
+        return Ok(out);
+    }
 
     // Groups that hold together.
-    let label = communities(&t);
+    let label = communities(t);
     let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, l) in label.iter().enumerate() {
         groups.entry(*l).or_default().push(i);
@@ -312,9 +343,9 @@ pub(crate) fn insights(kv: &dyn Kv, coll: &str, ids: &[Uuid]) -> Result<Vec<Insi
     }
 
     // The records the rest lean on.
-    let rank = pagerank(&t);
+    let rank = pagerank(t);
     let top = rank.iter().copied().fold(0.0, f64::max);
-    let mut order: Vec<usize> = (0..ids.len()).collect();
+    let mut order: Vec<usize> = (0..t.ids.len()).collect();
     order.sort_by(|a, b| rank[*b].total_cmp(&rank[*a]).then(a.cmp(b)));
     for i in order
         .into_iter()
@@ -375,7 +406,7 @@ pub(crate) fn insights(kv: &dyn Kv, coll: &str, ids: &[Uuid]) -> Result<Vec<Insi
     }
 
     // Records holding the component together: removing one splits it (Tarjan).
-    let mut bridges = articulations(&t);
+    let mut bridges = articulations(t);
     bridges.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     for (i, comps) in bridges.into_iter().take(MAX_REPORTED) {
         out.push(Insight {
@@ -388,4 +419,191 @@ pub(crate) fn insights(kv: &dyn Kv, coll: &str, ids: &[Uuid]) -> Result<Vec<Insi
         });
     }
     Ok(out)
+}
+
+/// Topics: groups the note vectors form, named by their most characteristic terms (c-TF-IDF).
+fn topics(
+    kv: &dyn Kv,
+    coll: &str,
+    ids: &[Uuid],
+    vi: &VectorIndex,
+) -> Result<Vec<Insight>, DbError> {
+    let n = ids.len().min(MAX_VECTOR_SCAN);
+    let index: HashMap<Uuid, usize> = ids
+        .iter()
+        .take(n)
+        .enumerate()
+        .map(|(i, &u)| (u, i))
+        .collect();
+    let mut adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+    let mut texts: Vec<String> = vec![String::new(); n];
+    for (i, &id) in ids.iter().take(n).enumerate() {
+        let ps = vector::passages_of(kv, id)?;
+        let Some(p) = ps.iter().find(|p| !p.vector.is_empty()) else {
+            continue;
+        };
+        texts[i] = p.text.clone();
+        for (rid, cos) in vi.search(coll, kv, NearMode::Vector, "", &p.vector, KNN, 0.5, None)? {
+            if rid == id {
+                continue;
+            }
+            if let Some(&j) = index.get(&rid) {
+                adj[i].push((j, cos as f64));
+            }
+        }
+    }
+    // Undirected view: an edge exists when either side kept the neighbour.
+    let mut sets: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
+    for (i, near) in adj.iter().enumerate() {
+        for (j, _) in near {
+            sets[i].insert(*j);
+            sets[*j].insert(i);
+        }
+    }
+    let und: Vec<Vec<(usize, f64)>> = sets
+        .into_iter()
+        .map(|s| s.into_iter().map(|j| (j, 1.0)).collect())
+        .collect();
+    let label = propagate(&und);
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, l) in label.iter().enumerate() {
+        groups.entry(*l).or_default().push(i);
+    }
+    let kept: Vec<(f64, Vec<usize>)> = groups
+        .into_values()
+        .filter(|m| m.len() >= MIN_COMMUNITY)
+        .map(|members| {
+            let inside: HashSet<usize> = members.iter().copied().collect();
+            let (mut within, mut all) = (0.0, 0.0);
+            for i in &members {
+                for (j, x) in &adj[*i] {
+                    all += x;
+                    if inside.contains(j) {
+                        within += x;
+                    }
+                }
+            }
+            (if all > 0.0 { within / all } else { 0.0 }, members)
+        })
+        .collect();
+    let topics_n = kept.len() as f64;
+    let mut tcounts: Vec<HashMap<String, u64>> = Vec::with_capacity(kept.len());
+    for (_, members) in &kept {
+        let mut m: HashMap<String, u64> = HashMap::new();
+        for i in members {
+            for t in lexical::terms(&texts[*i]) {
+                *m.entry(t).or_insert(0) += 1;
+            }
+        }
+        tcounts.push(m);
+    }
+    let mut df: HashMap<&str, u64> = HashMap::new();
+    for tc in &tcounts {
+        for t in tc.keys() {
+            *df.entry(t.as_str()).or_insert(0) += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for (pos, (cohesion, members)) in kept.iter().enumerate() {
+        let mut ranked: Vec<(f64, &str)> = tcounts[pos]
+            .iter()
+            .map(|(t, c)| {
+                (
+                    (*c as f64) * (1.0 + topics_n / df[t.as_str()] as f64).ln(),
+                    t.as_str(),
+                )
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
+        let subject = ranked
+            .iter()
+            .take(3)
+            .map(|(_, t)| *t)
+            .collect::<Vec<_>>()
+            .join("+");
+        if subject.is_empty() {
+            continue;
+        }
+        out.push(Insight {
+            kind: "topic",
+            subject,
+            score: round3(*cohesion),
+            support: members.len() as u64,
+            state: None,
+            method: "lpa-hnsw-v1",
+        });
+    }
+    out.sort_by(|a, b| b.support.cmp(&a.support).then(a.subject.cmp(&b.subject)));
+    Ok(out)
+}
+
+/// Affinity: pairs whose notes read alike but which the ties do not connect within two hops.
+fn affinity(kv: &dyn Kv, coll: &str, ids: &[Uuid], vi: &VectorIndex, t: &Ties) -> Vec<Insight> {
+    let n = ids.len().min(MAX_VECTOR_SCAN);
+    let index: HashMap<Uuid, usize> = ids
+        .iter()
+        .take(n)
+        .enumerate()
+        .map(|(i, &u)| (u, i))
+        .collect();
+    let tied = |i: usize, j: usize| {
+        t.near[i].iter().any(|(x, _)| *x == j)
+            || t.near[j].iter().any(|(x, _)| *x == i)
+            || t.near[i]
+                .iter()
+                .any(|(x, _)| t.near[*x].iter().any(|(y, _)| *y == j))
+    };
+    let mut pairs: HashMap<(usize, usize), f64> = HashMap::new();
+    for (i, &id) in ids.iter().take(n).enumerate() {
+        let Ok(ps) = vector::passages_of(kv, id) else {
+            continue;
+        };
+        let Some(p) = ps.iter().find(|p| !p.vector.is_empty()) else {
+            continue;
+        };
+        let near = vi.search(
+            coll,
+            kv,
+            NearMode::Vector,
+            "",
+            &p.vector,
+            KNN,
+            AFFINITY_MIN,
+            None,
+        );
+        let Ok(near) = near else {
+            continue;
+        };
+        for (rid, cos) in near {
+            if rid == ids[i] {
+                continue;
+            }
+            let Some(&j) = index.get(&rid) else {
+                continue;
+            };
+            if j <= i || tied(i, j) {
+                continue;
+            }
+            let e = pairs.entry((i, j)).or_insert(0.0);
+            *e = e.max(cos as f64);
+        }
+    }
+    let mut ranked: Vec<((usize, usize), f64)> = pairs.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    ranked
+        .into_iter()
+        .take(MAX_REPORTED)
+        .map(|((i, j), cos)| Insight {
+            kind: "affinity",
+            subject: format!(
+                "{} <-> {}",
+                label_for(kv, coll, ids[i]),
+                label_for(kv, coll, ids[j])
+            ),
+            score: round3(cos),
+            support: 0,
+            state: None,
+            method: "vec-graph-v1",
+        })
+        .collect()
 }

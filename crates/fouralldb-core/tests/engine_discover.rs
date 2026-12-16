@@ -429,3 +429,30 @@ fn a_rare_combination_is_reported_far_below_chance() {
         "{a:#?}"
     );
 }
+
+// @id TEST-INT-disc-036 @fr FR-109 @type INTEGRATION
+#[test]
+fn a_value_that_suddenly_becomes_common_is_a_burst() {
+    let mut db = TestDb::new();
+    db.run("CREATE COLLECTION stream");
+    for i in 0..50usize {
+        let mut tags = vec![format!("q{}", i % 10), format!("q{}", (i + 3) % 10)];
+        if i == 5 || i == 15 || i == 27 {
+            tags.push("v".into());
+        }
+        if i >= 40 && i % 2 == 0 {
+            tags.push("v".into());
+        }
+        db.run_with(
+            "INSERT INTO stream DOC $d NOTE 'n'",
+            json!({"d": {"title": format!("s{i}"), "tags": tags}}),
+            None,
+        );
+    }
+    let b = discover(&mut db, "DISCOVER ON stream KIND burst");
+    assert!(
+        b.iter()
+            .any(|r| r["subject"] == json!("v") && r["support"].as_u64().unwrap() == 5),
+        "{b:#?}"
+    );
+}

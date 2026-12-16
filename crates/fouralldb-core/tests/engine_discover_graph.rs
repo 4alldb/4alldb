@@ -45,6 +45,14 @@ fn network(db: &mut TestDb, per_group: usize) {
     );
 }
 
+fn of_coll(db: &mut TestDb, coll: &str, kind: &str) -> Vec<Value> {
+    db.run(&format!("DISCOVER ON {coll} KIND {kind}"))
+        .rows
+        .into_iter()
+        .map(Value::Object)
+        .collect()
+}
+
 fn of(db: &mut TestDb, kind: &str) -> Vec<Value> {
     db.run(&format!("DISCOVER ON net KIND {kind}"))
         .rows
@@ -129,4 +137,60 @@ fn the_record_holding_two_groups_together_is_reported_as_a_bridge() {
             .any(|r| r["subject"] == json!("Ponte") && r["support"].as_u64().unwrap() >= 2),
         "{b:#?}"
     );
+}
+
+// @id TEST-INT-disc-037 @fr FR-109 @type INTEGRATION
+#[test]
+fn notes_on_two_subjects_form_two_topics_named_by_their_terms() {
+    let mut db = TestDb::new();
+    db.run("CREATE COLLECTION notes");
+    for i in 0..16usize {
+        db.run_with(
+            "INSERT INTO notes DOC $d NOTE $n",
+            json!({"d": {"title": format!("c{i}")},
+                   "n": format!("Gatos felinos dormem ao sol da janela numero {i}")}),
+            None,
+        );
+    }
+    for i in 0..16usize {
+        db.run_with(
+            "INSERT INTO notes DOC $d NOTE $n",
+            json!({"d": {"title": format!("v{i}")},
+                   "n": format!("Carros eletricos correm na estrada larga numero {i}")}),
+            None,
+        );
+    }
+    let t = of_coll(&mut db, "notes", "topic");
+    assert!(
+        t.iter()
+            .any(|r| r["subject"].as_str().unwrap().contains("gatos")),
+        "{t:#?}"
+    );
+    assert!(
+        t.iter()
+            .any(|r| r["subject"].as_str().unwrap().contains("carros")),
+        "{t:#?}"
+    );
+}
+
+// @id TEST-INT-disc-038 @fr FR-109 @type INTEGRATION
+#[test]
+fn alike_notes_without_graph_ties_are_an_affinity() {
+    let mut db = TestDb::new();
+    db.run("CREATE COLLECTION clones");
+    for i in 0..32usize {
+        db.run_with(
+            "INSERT INTO clones DOC $d NOTE $n",
+            json!({"d": {"title": format!("u{i}"), "tag": format!("u{i}")},
+                   "n": format!("Texto comum compartilhado entre todos os registros desta colecao numero {i}")}),
+            None,
+        );
+    }
+    let a = of_coll(&mut db, "clones", "affinity");
+    assert!(!a.is_empty(), "no affinity row");
+    for r in &a {
+        assert!(r["score"].as_f64().unwrap() >= 0.8);
+        let (x, y) = r["subject"].as_str().unwrap().split_once(" <-> ").unwrap();
+        assert_ne!(x, y);
+    }
 }

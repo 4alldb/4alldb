@@ -661,6 +661,7 @@ impl Engine {
                 discover::related(ctx, lang, collection, uid, top)
             }
             Stmt::Evidence(cmd) => evidence::run(ctx, cmd),
+            Stmt::ProveInsight { collection, id } => evidence::prove_insight(ctx, collection, id),
             Stmt::ProveRecord {
                 collection,
                 id,
@@ -800,6 +801,8 @@ fn required_role(s: &crate::fql::Stmt) -> Role {
         | Set(_) => Role::Read,
         GraphWrite { force, .. } if *force => Role::Admin,
         GraphWrite { .. } => Role::Write,
+        // It appends a leaf to the log.
+        ProveInsight { .. } => Role::Write,
         Insert { .. } => Role::Write,
         Update { scope, .. } | Delete { scope, .. } if scope.is_multi() => Role::Admin,
         Update { .. } | Delete { .. } => Role::Write,

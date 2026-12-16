@@ -550,6 +550,11 @@ pub enum Stmt {
         id: Arg,
         top: Option<Arg>,
     },
+    /// `PROVE INSIGHT id ON c` (ADR-0043, FR-112).
+    ProveInsight {
+        collection: String,
+        id: Arg,
+    },
     /// `PROVE RECORD FROM c ID x [WITH PAYLOAD]`.
     ProveRecord {
         collection: String,
@@ -634,9 +639,10 @@ impl Stmt {
             Stmt::Evidence(_) => "EVIDENCE",
             Stmt::Discover { .. } => "DISCOVER",
             Stmt::Related { .. } => "RELATED",
-            Stmt::ProveRecord { .. } | Stmt::ProveAbsence { .. } | Stmt::ProveFind { .. } => {
-                "PROVE"
-            }
+            Stmt::ProveInsight { .. }
+            | Stmt::ProveRecord { .. }
+            | Stmt::ProveAbsence { .. }
+            | Stmt::ProveFind { .. } => "PROVE",
             Stmt::Reindex { .. } => "REINDEX",
             Stmt::Compact => "COMPACT",
             Stmt::Backup { .. } => "BACKUP",

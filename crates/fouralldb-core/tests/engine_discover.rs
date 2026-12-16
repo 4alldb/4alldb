@@ -368,3 +368,37 @@ fn a_read_only_user_may_ask_for_insights() {
     db.session.role = fouralldb_core::fql::Role::Read;
     assert!(!db.run("DISCOVER ON people").rows.is_empty());
 }
+
+// @id TEST-INT-disc-040 @fr FR-112 @type INTEGRATION
+#[test]
+fn an_insight_is_proved_offline_and_a_changed_value_is_refused() {
+    use fouralldb_evidence::{b64, bundle};
+    let mut db = TestDb::new();
+    planted(&mut db, 40);
+    let rows = discover(&mut db, "DISCOVER ON people");
+    let id = rows[0]["id"].as_str().unwrap().to_owned();
+    let o = db.run(&format!("PROVE INSIGHT '{id}' ON people"));
+    let text = o.extra["evidence"].to_string();
+    let key = db.run("EVIDENCE STATUS").extra["evidence"]["public_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pk = b64::decode(&key).unwrap();
+    let r = bundle::verify(&bundle::parse(&text, 1 << 20).unwrap(), &pk).unwrap();
+    assert_eq!(
+        (r.level.as_str(), r.scope.as_str()),
+        ("L2d", "derived-committed")
+    );
+    let forged = text.replacen(rows[0]["subject"].as_str().unwrap(), "forged", 1);
+    assert!(bundle::verify(&bundle::parse(&forged, 1 << 20).unwrap(), &pk).is_err());
+    assert_eq!(
+        db.code("PROVE INSIGHT 'nope' ON people"),
+        "DRV-RULE-NOT-FOUND"
+    );
+    assert_eq!(db.run("EVIDENCE CHECK").counts["divergences"], 0);
+    db.session.role = fouralldb_core::fql::Role::Read;
+    assert_eq!(
+        db.code(&format!("PROVE INSIGHT '{id}' ON people")),
+        "AUTH-FORBIDDEN"
+    );
+}

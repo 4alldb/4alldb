@@ -12,7 +12,8 @@ use super::{Ctx, DbError, Engine, Outcome};
 use crate::cypher::{GraphSource, Uuid};
 use crate::fql::{Arg, EvidenceCmd, Find};
 use fouralldb_evidence::bundle::{
-    Bundle, RecordProof, Snapshot, Witness, leaf_payload, tombstone_payload,
+    Bundle, RecordProof, Snapshot, Witness, insight_hash, insight_payload, leaf_payload,
+    tombstone_payload,
 };
 use fouralldb_evidence::canon::{
     RecordParts, canonical_json, domain_hash, graph_value, record_hash,
@@ -472,6 +473,7 @@ fn prove(ctx: &Ctx<'_>, coll: &str, ids: &[Uuid], payload: bool) -> Result<Value
             checkpoint: cp,
         },
         proofs,
+        insight: None,
     };
     finish(ctx, tx, fresh)?;
     Ok(bundle_value(&b))
@@ -563,8 +565,54 @@ pub(crate) fn prove_absence(ctx: &Ctx<'_>, coll: &str, id: &Arg) -> Result<Outco
             path: path.iter().map(|h| hex(h)).collect(),
             witness: None,
         }],
+        insight: None,
     };
     finish(ctx, tx, fresh)?;
+    Ok(with_bundle(
+        Outcome::new(ctx.verbosity),
+        bundle_value(&b),
+        1,
+    ))
+}
+
+/// Commits one insight to the log and returns the bundle that proves the engine reported it
+/// (L2d, `derived-committed`): not that the pattern is real.
+pub(crate) fn prove_insight(ctx: &Ctx<'_>, coll: &str, id: &Arg) -> Result<Outcome, DbError> {
+    let wanted = ctx.bind_str(id)?;
+    let st = state(ctx)?;
+    let (version, insight) = super::discover::insight(ctx, coll, &wanted)?
+        .ok_or_else(|| DbError::new("DRV-RULE-NOT-FOUND", &[("id", wanted.clone())]))?;
+    let h = hex(&insight_hash(&insight));
+    let _g = ctx.engine.write_guard();
+    let tx = ctx.engine.db.begin_write().map_err(kv::storage)?;
+    let seq = append_leaf(&tx, &insight_payload(coll, &wanted, version, &h))?;
+    let (cp, _) = snapshot(&tx, ctx, st)?;
+    let path = inclusion_path(&KvNodes(&tx), seq, cp.tree_size)
+        .ok_or_else(|| DbError::new("EVD-TREE-CORRUPT", &[]))?;
+    let b = Bundle {
+        version: 1,
+        kind: "insight".into(),
+        level: "L2d".into(),
+        scope: "derived-committed".into(),
+        database: ctx.engine.cfg.database.clone(),
+        snapshot: Snapshot {
+            tree_size: cp.tree_size,
+            root: cp.root.clone(),
+            checkpoint: cp,
+        },
+        proofs: vec![RecordProof {
+            collection: coll.into(),
+            id: wanted,
+            version,
+            record_hash: h,
+            leaf_index: seq,
+            path: path.iter().map(|h| hex(h)).collect(),
+            witness: None,
+        }],
+        insight: Some(insight),
+    };
+    ctx.engine.commit_deferred(tx)?;
+    ctx.engine.barrier()?;
     Ok(with_bundle(
         Outcome::new(ctx.verbosity),
         bundle_value(&b),

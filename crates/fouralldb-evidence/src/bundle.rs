@@ -85,6 +85,9 @@ pub struct Bundle {
     pub snapshot: Snapshot,
     /// One proof per record.
     pub proofs: Vec<RecordProof>,
+    /// The insight itself, for a bundle of kind `insight` (ADR-0043).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insight: Option<Value>,
 }
 
 /// Why a bundle was refused.
@@ -134,6 +137,24 @@ pub fn tombstone_payload(
 ) -> Vec<u8> {
     canonical_json(&json!({
         "type": "tombstone", "collection": collection, "id": id, "last_version": last_version, "last_hash": last_hash,
+    }))
+    .unwrap_or_default()
+}
+
+/// The hash of an insight: its canonical JSON.
+#[must_use]
+pub fn insight_hash(insight: &Value) -> Hash {
+    crate::canon::domain_hash(
+        "4alldb/evidence/insight/v1",
+        &canonical_json(insight).unwrap_or_default(),
+    )
+}
+
+/// The bytes of an insight leaf: the engine reported this hash.
+#[must_use]
+pub fn insight_payload(collection: &str, id: &str, method_version: u64, hash: &str) -> Vec<u8> {
+    canonical_json(&json!({
+        "type": "insight", "collection": collection, "id": id, "method_version": method_version, "hash": hash,
     }))
     .unwrap_or_default()
 }
@@ -229,19 +250,26 @@ fn witness_hash(p: &RecordProof, w: &Witness) -> Option<Hash> {
 /// [`BundleError`] naming the first check that failed.
 pub fn verify(b: &Bundle, trusted_key: &[u8]) -> Result<Report, BundleError> {
     let absence = b.kind == "absence";
-    let scopes: &[&str] = if absence {
-        &["tombstone"]
+    let insight = b.kind == "insight";
+    let (level, scopes): (&str, &[&str]) = if absence {
+        ("L1", &["tombstone"])
+    } else if insight {
+        ("L2d", &["derived-committed"])
     } else {
-        &["hash", "payload"]
+        ("L1", &["hash", "payload"])
     };
     if b.version != 1
-        || !(absence || b.kind == "record")
-        || b.level != "L1"
+        || !(absence || insight || b.kind == "record")
+        || b.level != level
         || !scopes.contains(&b.scope.as_str())
     {
         return Err(BundleError::Format);
     }
-    if b.proofs.is_empty() || b.proofs.len() > MAX_PROOFS || (absence && b.proofs.len() != 1) {
+    if b.proofs.is_empty()
+        || b.proofs.len() > MAX_PROOFS
+        || ((absence || insight) && b.proofs.len() != 1)
+        || insight != b.insight.is_some()
+    {
         return Err(BundleError::Format);
     }
     let cp = &b.snapshot.checkpoint;
@@ -255,7 +283,14 @@ pub fn verify(b: &Bundle, trusted_key: &[u8]) -> Result<Report, BundleError> {
     }
     let mut payloads = 0;
     for (n, p) in b.proofs.iter().enumerate() {
-        let payload = if absence {
+        if let Some(i) = &b.insight
+            && hex(&insight_hash(i)) != p.record_hash
+        {
+            return Err(BundleError::Witness(n));
+        }
+        let payload = if insight {
+            insight_payload(&p.collection, &p.id, p.version, &p.record_hash)
+        } else if absence {
             tombstone_payload(&p.collection, &p.id, p.version, &p.record_hash)
         } else {
             leaf_payload(&p.collection, &p.id, p.version, &p.record_hash)
@@ -267,7 +302,7 @@ pub fn verify(b: &Bundle, trusted_key: &[u8]) -> Result<Report, BundleError> {
             return Err(BundleError::Proof(n));
         }
         match (&p.witness, b.scope.as_str()) {
-            (None, "tombstone") => {}
+            (None, "tombstone" | "derived-committed") => {}
             (Some(w), "payload") => {
                 if witness_hash(p, w).map(|h| hex(&h)).as_deref() != Some(p.record_hash.as_str()) {
                     return Err(BundleError::Witness(n));
@@ -365,6 +400,7 @@ mod tests {
                 checkpoint: cp,
             },
             proofs,
+            insight: None,
         };
         Fixture { signer, bundle }
     }
@@ -529,6 +565,7 @@ mod tests {
                     .collect(),
                 witness: None,
             }],
+            insight: None,
         };
         let pk = signer.public_key();
         assert_eq!(

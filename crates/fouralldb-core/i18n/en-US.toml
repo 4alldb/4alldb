@@ -186,6 +186,8 @@
 "hint.DRV-DISABLED" = "Set derive = \"suggest\" or \"auto\"."
 "err.DRV-SAMPLE-SMALL" = "Too few records to activate a rule ({collections}; at least {min}): insights are candidates only."
 "hint.DRV-SAMPLE-SMALL" = "Insert more records and ask again."
+"err.DRV-RULE-NOT-FOUND" = "No insight {id} in this collection."
+"hint.DRV-RULE-NOT-FOUND" = "Ask DISCOVER again: an insight disappears when the data stops showing it."
 "err.DRV-SAMPLED" = "{collection}: only the first {limit} records were read."
 "hint.DRV-SAMPLED" = "The statistics describe that sample."
 "insight.community" = "`{subject}`: {support} records form a group ({pct}% of their ties stay inside it)."

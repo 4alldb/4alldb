@@ -531,6 +531,50 @@ fn explain(lang: Lang, i: &Insight) -> String {
     )
 }
 
+/// Stable ID of an insight: what it says about which field, not how strongly.
+fn insight_id(coll: &str, i: &Insight) -> String {
+    let h = blake3::hash(format!("{coll}\0{}\0{}\0{}", i.kind, i.subject, i.method).as_bytes());
+    h.to_hex()[..32].to_owned()
+}
+
+/// The language-free content of an insight, the thing a proof commits to.
+fn content(coll: &str, i: &Insight, as_of: u64) -> Value {
+    json!({
+        "collection": coll, "kind": i.kind, "subject": i.subject, "score": i.score, "support": i.support,
+        "method": i.method, "method_version": METHOD_VERSION, "as_of": as_of,
+    })
+}
+
+/// One pass plus, when asked for, the patterns in the shape of the graph.
+fn report(kv: &dyn Kv, coll: &str, kind: Option<&str>) -> Result<Report, DbError> {
+    let mut r = evaluate(kv, coll)?;
+    if kind.is_none_or(|k| matches!(k, "community" | "hotspot" | "link")) {
+        let mut ids = record_ids(kv, coll)?;
+        ids.truncate(MAX_SCAN);
+        r.insights
+            .extend(super::discover_graph::insights(kv, coll, &ids)?);
+    }
+    Ok(r)
+}
+
+/// The insight with this ID, as `(method version, content)`.
+pub(crate) fn insight(
+    ctx: &Ctx<'_>,
+    coll: &str,
+    id: &str,
+) -> Result<Option<(u64, Value)>, DbError> {
+    if ctx.engine.cfg.derive == super::DeriveMode::Off {
+        return Err(DbError::new("DRV-DISABLED", &[]));
+    }
+    let rtx = kv::read(&ctx.engine.db)?;
+    collection(&rtx, coll)?;
+    let r = report(&rtx, coll, None)?;
+    Ok(r.insights
+        .iter()
+        .find(|i| insight_id(coll, i) == id)
+        .map(|i| (METHOD_VERSION, content(coll, i, r.n))))
+}
+
 pub(crate) fn discover(
     ctx: &Ctx<'_>,
     lang: Lang,
@@ -568,13 +612,7 @@ pub(crate) fn discover(
     let mut rows = Vec::new();
     let mut small = Vec::new();
     for name in &names {
-        let mut r = evaluate(&rtx, name)?;
-        if kind.is_none_or(|k| matches!(k, "community" | "hotspot" | "link")) {
-            let mut ids = record_ids(&rtx, name)?;
-            ids.truncate(MAX_SCAN);
-            r.insights
-                .extend(super::discover_graph::insights(&rtx, name, &ids)?);
-        }
+        let r = report(&rtx, name, kind)?;
         if r.small {
             small.push(format!("{name} ({})", r.n));
         }
@@ -599,7 +637,7 @@ pub(crate) fn discover(
             .filter(|i| kind.is_none_or(|k| k == i.kind))
         {
             rows.push(json!({
-                "collection": name, "kind": i.kind, "subject": i.subject, "score": i.score, "support": i.support,
+                "id": insight_id(name, i), "collection": name, "kind": i.kind, "subject": i.subject, "score": i.score, "support": i.support,
                 "state": i.state, "method": i.method, "method_version": METHOD_VERSION, "as_of": r.n,
                 "explanation": explain(lang, i),
             }));
@@ -619,6 +657,7 @@ pub(crate) fn discover(
     super::admin::rows(
         &mut out,
         &[
+            "id",
             "collection",
             "kind",
             "subject",

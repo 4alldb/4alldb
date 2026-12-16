@@ -927,7 +927,9 @@ RELATED TO <collection> ID <id|$param> [TOP <n>]
 
 The last three read the shape of the graph: two records are tied by each entity they share, rarer ones weighing more, and each record keeps its 32 strongest ties. They need 30 records.
 
-Each row carries `collection`, `kind`, `subject`, `score`, `support`, `state`, `method`, `method_version`, `as_of` (records read) and `explanation` in the session language; everything but `explanation` is the same in en-US and pt-BR. Rows come in a fixed order, so the same data gives the same report.
+**Proving an insight.** `PROVE INSIGHT <id|$param> ON <collection>` (role write: it appends a leaf) takes the `id` of a row and returns a bundle of level `L2d`, scope `derived-committed`, that `4alldb verify` checks offline: the engine reported this insight, computed by this method from the data at that time, and it has not been altered. It does **not** say the pattern is real or causal. An insight the data no longer shows gives `DRV-RULE-NOT-FOUND`.
+
+Each row carries `id`, `collection`, `kind`, `subject`, `score`, `support`, `state`, `method`, `method_version`, `as_of` (records read) and `explanation` in the session language; everything but `explanation` is the same in en-US and pt-BR. Rows come in a fixed order, so the same data gives the same report.
 
 **Rules.** An `entity` is `active` when the lower bound of the 95% Wilson interval of its repeat rate is at least 0.30, no value covers over 20% of the records (a hub) and the collection has at least 30 records. Once active it is kept until the upper bound falls below 0.20. A smaller collection gets `candidate` rows and the warning `DRV-SAMPLE-SMALL`. A field named like a credential, or whose values look like one (ADR-0042), is never read into a row. One pass reads at most 50 000 records (`DRV-SAMPLED`).
 
@@ -984,6 +986,7 @@ RELATED TO books ID '018f...' TOP 5;
 | `PROVE FIND` | evidence | read | 29 |
 | `DISCOVER` | discovery | read | 30 |
 | `RELATED TO` | discovery | read | 30 |
+| `PROVE INSIGHT` | discovery | write | 30 |
 | `REINDEX` | administration | admin | 18 |
 | `COMPACT` | administration | admin | 18 |
 | `BACKUP TO` | administration | admin | 18 |

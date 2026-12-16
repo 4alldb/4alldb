@@ -707,6 +707,12 @@ impl P<'_> {
                 let payload = self.with_payload()?;
                 return Ok(Stmt::ProveFind { find, payload });
             }
+            if self.eat_kw("INSIGHT") {
+                let id = self.text_arg()?;
+                self.kw("ON")?;
+                let collection = self.coll_name("collection name")?;
+                return Ok(Stmt::ProveInsight { collection, id });
+            }
             let absence = self.eat_kw("ABSENCE");
             self.kw("RECORD")?;
             self.kw("FROM")?;

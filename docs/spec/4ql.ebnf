@@ -32,7 +32,8 @@ compression       = "COMPRESSION" , ( "none" | "fast" | "balanced" | "high" | "u
 discover_stmt    = "DISCOVER" , [ "ON" , ident ] , [ "KIND" , ident ] , [ "TOP" , int_or_param ] ;     (* FR-109 *)
 related_stmt     = "RELATED" , "TO" , ident , "ID" , text_or_param , [ "TOP" , int_or_param ] ;        (* FR-110 *)
 evidence_stmt    = "EVIDENCE" , ( "STATUS" | "CHECKPOINT" | ( "CHECK" , [ ident ] ) ) ;     (* ADR-0034 *)
-prove_stmt       = "PROVE" , ( ( "RECORD" , "FROM" , ident , "ID" , text_or_param , [ "WITH" , "PAYLOAD" ] )
+prove_stmt       = "PROVE" , ( ( "INSIGHT" , text_or_param , "ON" , ident )
+                              | ( "RECORD" , "FROM" , ident , "ID" , text_or_param , [ "WITH" , "PAYLOAD" ] )
                               | ( "ABSENCE" , "RECORD" , "FROM" , ident , "ID" , text_or_param )
                               | ( "FIND" , find_in , [ "WHERE" , condition ] , [ return_clause ] ,
                                        [ "ORDER" , "BY" , order_item , { "," , order_item } ] , [ "SKIP" , int_or_param ] , [ "LIMIT" , int_or_param ] ,

@@ -186,6 +186,8 @@
 "hint.DRV-DISABLED" = "Use derive = \"suggest\" ou \"auto\"."
 "err.DRV-SAMPLE-SMALL" = "Poucos registros para ativar uma regra ({collections}; no mínimo {min}): os insights são só candidatos."
 "hint.DRV-SAMPLE-SMALL" = "Insira mais registros e pergunte de novo."
+"err.DRV-RULE-NOT-FOUND" = "Não há o insight {id} nesta collection."
+"hint.DRV-RULE-NOT-FOUND" = "Consulte o DISCOVER de novo: um insight some quando os dados deixam de mostrá-lo."
 "err.DRV-SAMPLED" = "{collection}: só os primeiros {limit} registros foram lidos."
 "hint.DRV-SAMPLED" = "As estatísticas descrevem essa amostra."
 "insight.community" = "`{subject}`: {support} registros formam um grupo ({pct}% dos laços ficam dentro dele)."

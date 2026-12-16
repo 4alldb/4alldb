@@ -117,3 +117,16 @@ fn a_small_collection_reports_no_shape() {
         assert!(of(&mut db, k).is_empty(), "{k}");
     }
 }
+
+// @id TEST-INT-disc-034 @fr FR-109 @type INTEGRATION
+#[test]
+fn the_record_holding_two_groups_together_is_reported_as_a_bridge() {
+    let mut db = TestDb::new();
+    network(&mut db, 24);
+    let b = of(&mut db, "bridge");
+    assert!(
+        b.iter()
+            .any(|r| r["subject"] == json!("Ponte") && r["support"].as_u64().unwrap() >= 2),
+        "{b:#?}"
+    );
+}

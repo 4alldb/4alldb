@@ -193,6 +193,8 @@
 "insight.community" = "`{subject}`: {support} registros formam um grupo ({pct}% dos laços ficam dentro dele)."
 "insight.hotspot" = "`{subject}` é um dos registros mais conectados ({support} vizinhos próximos, posição {pct}%)."
 "insight.link" = "`{subject}` não compartilham entidade, mas têm {support} vizinhos em comum: parecem relacionados."
+"insight.bridge" = "`{subject}` segura o grafo unido: sem ele, a vizinhança se parte em {support} partes."
+"insight.anomaly" = "`{subject}` aparecem juntos em só {support} registros, bem menos que o acaso ({pct}%)."
 "summary.discover" = "{count} insight(s)."
 "summary.related" = "{count} registro(s) relacionado(s)."
 "err.EVD-DISABLED" = "A evidência está desligada neste database."

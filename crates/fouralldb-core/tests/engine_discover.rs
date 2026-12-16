@@ -402,3 +402,30 @@ fn an_insight_is_proved_offline_and_a_changed_value_is_refused() {
         "AUTH-FORBIDDEN"
     );
 }
+
+// @id TEST-INT-disc-035 @fr FR-109 @type INTEGRATION
+#[test]
+fn a_rare_combination_is_reported_far_below_chance() {
+    let mut db = TestDb::new();
+    db.run("CREATE COLLECTION rare");
+    for i in 0..90usize {
+        let mut tags = vec![format!("p{}", i % 12), format!("p{}", (i + 5) % 12)];
+        if i < 17 {
+            tags.push("x".into());
+        }
+        if (74..90).contains(&i) || i == 0 {
+            tags.push("y".into());
+        }
+        db.run_with(
+            "INSERT INTO rare DOC $d NOTE 'n'",
+            json!({"d": {"title": format!("r{i}"), "tags": tags}}),
+            None,
+        );
+    }
+    let a = discover(&mut db, "DISCOVER ON rare KIND anomaly");
+    assert!(
+        a.first()
+            .is_some_and(|r| r["subject"] == json!("x ~ y") && r["score"].as_f64().unwrap() < 0.0),
+        "{a:#?}"
+    );
+}

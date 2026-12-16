@@ -11,7 +11,7 @@ use super::graph::{self, KvGraph};
 use super::kv::Kv;
 use super::records::{label_of, load_doc};
 use crate::cypher::{Dir, GraphSource, Uuid};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Strongest ties kept per record.
 const MAX_TIES: usize = 32;
@@ -161,6 +161,81 @@ fn pagerank(t: &Ties) -> Vec<f64> {
     r
 }
 
+/// Articulation points of the tie graph (iterative Tarjan): records whose removal splits their
+/// component. Returns `(record index, parts the component falls into)`.
+fn articulations(t: &Ties) -> Vec<(usize, u64)> {
+    let n = t.ids.len();
+    // An edge exists when either side kept the tie (the caps cut asymmetrically).
+    let mut sets: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
+    for (i, ties) in t.near.iter().enumerate() {
+        for (j, _) in ties {
+            sets[i].insert(*j);
+            sets[*j].insert(i);
+        }
+    }
+    let adj: Vec<Vec<usize>> = sets.into_iter().map(|s| s.into_iter().collect()).collect();
+    let (mut disc, mut low, mut parent, mut parts) = (
+        vec![usize::MAX; n],
+        vec![0usize; n],
+        vec![usize::MAX; n],
+        vec![0u64; n],
+    );
+    let mut rooted = vec![false; n];
+    let mut timer = 0usize;
+    for root in 0..n {
+        if disc[root] != usize::MAX || adj[root].is_empty() {
+            continue;
+        }
+        rooted[root] = true;
+        disc[root] = timer;
+        low[root] = timer;
+        timer += 1;
+        let mut stack = vec![(root, 0usize)];
+        while let Some(&(u, idx)) = stack.last() {
+            if idx < adj[u].len() {
+                if let Some(top) = stack.last_mut() {
+                    top.1 += 1;
+                }
+                let v = adj[u][idx];
+                if disc[v] == usize::MAX {
+                    parent[v] = u;
+                    disc[v] = timer;
+                    low[v] = timer;
+                    timer += 1;
+                    if u == root {
+                        parts[root] += 1;
+                    }
+                    stack.push((v, 0));
+                } else if disc[v] < disc[u] && v != parent[u] {
+                    low[u] = low[u].min(disc[v]);
+                }
+            } else {
+                stack.pop();
+                if let Some(&(p, _)) = stack.last() {
+                    low[p] = low[p].min(low[u]);
+                    if p != root && low[u] >= disc[p] {
+                        parts[p] += 1;
+                    }
+                }
+            }
+        }
+    }
+    let mut out: Vec<(usize, u64)> = Vec::new();
+    for i in 0..n {
+        if disc[i] == usize::MAX {
+            continue;
+        }
+        if rooted[i] {
+            if parts[i] >= 2 {
+                out.push((i, parts[i]));
+            }
+        } else if parts[i] >= 1 {
+            out.push((i, parts[i] + 1));
+        }
+    }
+    out
+}
+
 fn label_for(kv: &dyn Kv, coll: &str, id: Uuid) -> String {
     load_doc(kv, coll, id)
         .ok()
@@ -296,6 +371,20 @@ pub(crate) fn insights(kv: &dyn Kv, coll: &str, ids: &[Uuid]) -> Result<Vec<Insi
             support: common,
             state: None,
             method: "adamic-adar-v1",
+        });
+    }
+
+    // Records holding the component together: removing one splits it (Tarjan).
+    let mut bridges = articulations(&t);
+    bridges.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    for (i, comps) in bridges.into_iter().take(MAX_REPORTED) {
+        out.push(Insight {
+            kind: "bridge",
+            subject: label_for(kv, coll, t.ids[i]),
+            score: 1.0,
+            support: comps,
+            state: None,
+            method: "tarjan-v1",
         });
     }
     Ok(out)

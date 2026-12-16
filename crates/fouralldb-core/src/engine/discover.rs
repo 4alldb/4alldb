@@ -34,7 +34,7 @@ const MAX_ITEMS: usize = 12;
 const MAX_PAIRS: usize = 20_000;
 
 /// The kinds a report may hold, in the order they are listed.
-pub(crate) const KINDS: [&str; 11] = [
+pub(crate) const KINDS: [&str; 13] = [
     "entity",
     "identifier",
     "property",
@@ -43,9 +43,11 @@ pub(crate) const KINDS: [&str; 11] = [
     "text",
     "dependency",
     "cooccurrence",
+    "anomaly",
     "community",
     "hotspot",
     "link",
+    "bridge",
 ];
 
 fn wilson(k: f64, n: f64) -> (f64, f64) {
@@ -406,7 +408,8 @@ fn dependencies(p: &Profile, cats: &[&str]) -> Vec<Insight> {
     out
 }
 
-/// Pairs of values that appear together far more often than chance (normalized PMI).
+/// Pairs of values that appear together far more often (cooccurrence) or far less (anomaly:
+/// a rare combination) than chance, both from the normalized PMI of the same counts.
 fn cooccurrence(p: &Profile, found: &[Insight]) -> Vec<Insight> {
     let eligible: HashSet<&str> = found
         .iter()
@@ -433,23 +436,32 @@ fn cooccurrence(p: &Profile, found: &[Insight]) -> Vec<Insight> {
         }
     }
     let n = p.n as f64;
-    let mut out: Vec<Insight> = pairs
-        .into_iter()
-        .filter(|(_, c)| *c >= 5)
-        .filter_map(|((a, b), c)| {
-            let (pa, pb, pab) = (single[a] as f64 / n, single[b] as f64 / n, c as f64 / n);
-            let pmi = (pab / (pa * pb)).ln();
-            let npmi = pmi / -pab.ln();
-            (pmi >= 1.0 && npmi >= 0.5).then(|| Insight {
+    let mut out: Vec<Insight> = Vec::new();
+    let mut rare: Vec<Insight> = Vec::new();
+    for ((a, b), c) in &pairs {
+        let (pa, pb, pab) = (single[*a] as f64 / n, single[*b] as f64 / n, *c as f64 / n);
+        let pmi = (pab / (pa * pb)).ln();
+        let npmi = pmi / -pab.ln();
+        if *c >= 5 && pmi >= 1.0 && npmi >= 0.5 {
+            out.push(Insight {
                 kind: "cooccurrence",
                 subject: format!("{a} ~ {b}"),
                 score: round3(npmi),
-                support: c,
+                support: *c,
                 state: None,
                 method: "pmi-v1",
-            })
-        })
-        .collect();
+            });
+        } else if *c <= 2 && single[*a] >= 5 && single[*b] >= 5 && pmi <= -0.69 {
+            rare.push(Insight {
+                kind: "anomaly",
+                subject: format!("{a} ~ {b}"),
+                score: round3(npmi),
+                support: *c,
+                state: None,
+                method: "pmi-v1",
+            });
+        }
+    }
     out.sort_by(|x, y| {
         y.score
             .total_cmp(&x.score)
@@ -457,6 +469,14 @@ fn cooccurrence(p: &Profile, found: &[Insight]) -> Vec<Insight> {
             .then(x.subject.cmp(&y.subject))
     });
     out.truncate(20);
+    rare.sort_by(|x, y| {
+        x.score
+            .total_cmp(&y.score)
+            .then(y.support.cmp(&x.support))
+            .then(x.subject.cmp(&y.subject))
+    });
+    rare.truncate(20);
+    out.extend(rare);
     out
 }
 
@@ -548,7 +568,7 @@ fn content(coll: &str, i: &Insight, as_of: u64) -> Value {
 /// One pass plus, when asked for, the patterns in the shape of the graph.
 fn report(kv: &dyn Kv, coll: &str, kind: Option<&str>) -> Result<Report, DbError> {
     let mut r = evaluate(kv, coll)?;
-    if kind.is_none_or(|k| matches!(k, "community" | "hotspot" | "link")) {
+    if kind.is_none_or(|k| matches!(k, "community" | "hotspot" | "link" | "bridge")) {
         let mut ids = record_ids(kv, coll)?;
         ids.truncate(MAX_SCAN);
         r.insights

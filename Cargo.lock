@@ -641,7 +641,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "fouralldb-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "blake3",
  "fouralldb-client",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "fouralldb-client"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "fouralldb-proto",
  "rustls",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "fouralldb-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "argon2",
  "blake3",
@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "fouralldb-evidence"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "blake3",
  "ml-dsa",
@@ -706,14 +706,14 @@ dependencies = [
 
 [[package]]
 name = "fouralldb-proto"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "fouralldb-server"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "fouralldb-client",
  "fouralldb-core",

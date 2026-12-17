@@ -1,0 +1,63 @@
+# Changelog
+
+All notable changes of the 4alldb community edition. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: `0.MINOR` while the storage format (see docs/spec) evolves within a series.
+
+## [0.4.1] — 2026-12-16
+
+### Changed
+- CLI `4alldb --help` rewritten in the `psql --help` style: a program header, a `Usage:` block with the four invocation forms (`statements`, `ingest`, `search`, `verify`), options grouped in `General options:`, `Connection options:`, `Output options:` and `Ingest options:` with a fixed description column, plus `Environment:` and `Exit codes:` — in en-US and pt-BR. The e2e test covers the structure, every documented flag and env var, the alignment column and the absence of ANSI escapes. (Merged from branch `feat/cli-psql-help`, commit 21e812b.)
+
+## [0.4.0] — 2026-12-16
+
+### Added
+- Storage data format 3 and the change queue of the derived layer (ADR-0040).
+- Evidence system: new `fouralldb-evidence` crate (Merkle log, ML-DSA-65 checkpoints, offline verifier), evidence log in the engine, `PROVE`/`EVIDENCE` statements and the offline `4alldb verify` command (ADR-0034).
+- `PROVE INSIGHT`: proved derived-committed insights (level L2d).
+- Discovery (`FR-109`): `DISCOVER` and `RELATED` with rules that mature into the generated graph; communities, hotspots and latent links; bridges and rare combinations; bursts, note topics and note affinity; discovery admin. Quality and scale benchmarks for G-D2, G-D4 and NFR-11.
+- `GRAPH` is optional; generated and complementary graph (ADR-0041).
+- Secret guard for derived data and slow-query-log literals (`MARK SECRET`, `UNMARK SECRET`, `SHOW SECRETS`).
+- Post-quantum hybrid key exchange X25519MLKEM768 over TLS (ADR-0045, FR-116).
+
+### Changed
+- Embedding model v3 `potion-multilingual-latin-i8` (all Latin pieces, Viterbi segmentation) with the hybrid score `v + 2·l²` (ADR-0033). Stored vectors of older models need `REINDEX` (`VEC-STALE-MODEL`).
+- `4alldb ingest` and `4alldb search`: one record per page, search cites file and page.
+- Faster inserts in the release build (release gate `scripts/check_release.sh`: server executable < 150 MB, NFR-01).
+
+### Known
+- Insert overhead with evidence and derivation measured at +19.4% (NFR-12 not met); `derive` stays `suggest`.
+
+## [0.3.0] — 2026-12-14
+
+### Added
+- HTTP API v1 beside the TCP protocol (`hyper`), specified in `docs/spec/http-api.yaml`.
+- `4alldb \v` shows server version and edition; the CLI banner shows the edition.
+
+### Changed
+- Redundant `_id` dropped from HTTP output where the record already carries it.
+
+### Docs
+- Contributor License Agreement published.
+
+## [0.2.0] — 2026-12-14
+
+### Changed
+- Release housekeeping: stale entries dropped from the fuzz lockfile and the extract fuzz target fixed.
+
+## [0.1.1] — 2026-12-13
+
+### Added
+- First public publication of the community edition (AGPL-3.0-only).
+
+## [0.1.0] — 2026-12-09
+
+First release.
+
+- Records (D, V, G, B) stored atomically; ULID IDs; schemaless JSON with reserved keys, dot paths and secondary indexes.
+- Built-in embedding model (potion-base-8M int8 + character n-grams, 256-d), passages of ~200 words, exact search below 20 000 vectors and HNSW above, saved and epoch-checked.
+- Cypher subset for record graphs (CREATE, MERGE, MATCH, WHERE, WITH, SET) with ownership, and read-only CYPHER queries with aggregation and bounded paths.
+- Binaries of any size streamed with bounded memory: FastCDC chunks, BLAKE3, deduplication, zstd levels none…ultra, parallel compression, range reads, COMPACT.
+- Automatic metadata from binaries into D/V/G; extractors for images (EXIF), PDF, audio, ZIP, TAR with time/size limits.
+- 4QL with parameters, EXPLAIN, HELP, DESCRIBE, STATS, four verbosity levels, text and JSON output, stable error codes with position and hint.
+- Server `4alldbd`: TCP 16180, loopback by default, TLS (rustls), Argon2 passwords, API tokens, roles, connection/statement/result/time limits, slow-query log, graceful SIGTERM, BACKUP and offline restore, systemd unit.
+- Client `4alldb` (shell with history and completion, one-shot JSON mode) and async Rust library.
+- Messages in en-US and pt-BR.

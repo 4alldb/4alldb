@@ -2,6 +2,23 @@
 
 All notable changes of the 4alldb community edition. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: `0.MINOR` while the storage format (see docs/spec) evolves within a series.
 
+## [0.4.2] — 2026-12-17
+
+### Added
+- `4alldb ingest` canonicalization and fingerprints (`PIPELINE_VERSION = 2`): NFC notes, NFKC/folded canonical text, base64/data-URI and ligature cleanup, markdown/TXT segmentation with distinct page numbers, and `DOC.ingest.{version,extractor,mode,quality,text_hash,doc_hash,boilerplate_removed}` metadata (`source.raw_hash` keeps the byte hash).
+- Boilerplate/PII cleaning (`--clean=boilerplate|none`, default `boilerplate`): repeated headers/footers, page numbers, copyright lines and e-mail/license watermarks are removed; `--strict` refuses a file with a possible personal watermark.
+- Exact duplicate detection for documents and pages (`--dedup=report|skip|off`, default `report`); `skip` stores aliases in `DOC.source.aliases`; textless PDFs are retried with `--ocr`/`--repair`; `--legacy`, `--limit` and `--mode` are honored.
+- `DISCOVER ... KIND duplicate_text` (word shingles + MinHash/LSH, `minhash-text-v1`) and `KIND duplicate_page` (`exact-text-v1`) in the derived report.
+- `4alldb help [COMMAND]` and `4alldb help ingest`; ingest progress on stderr by default (`--quiet` to silence); `--database` documented for enterprise servers.
+
+### Changed
+- `4alldb ingest` loads any regular file: PDF/TXT/MD as text pages/segments and other formats as one record with the original binary attached.
+- Indexes on `source.hash`, `ingest.doc_hash` and `ingest.text_hash`; ingest summary reports `duplicates_exact`, `duplicates_near`, `aliases`, `boilerplate_removed`, `quarantined` and `retried`.
+
+### Fixed
+- Binary attachments accompany every ingested file, including binary-only formats.
+- `--database default` no longer sends `USE` on community servers.
+
 ## [0.4.1] — 2026-12-16
 
 ### Changed

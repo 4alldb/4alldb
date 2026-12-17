@@ -440,9 +440,20 @@ fn completion_and_shell_help_offer_only_community_commands() {
         assert!(!KEYWORDS.contains(&paid), "{paid}");
     }
     for lang in [Lang::EnUs, Lang::PtBr] {
-        let text = [t(lang, "cli.meta_help", &[]), t(lang, "cli.usage", &[])].concat();
-        for paid in ["\\du", "\\l+", "\\db", "DATABASE", "database"] {
-            assert!(!text.contains(paid), "{lang:?} {paid}: {text}");
+        let meta = t(lang, "cli.meta_help", &[]);
+        let usage = t(lang, "cli.usage", &[]);
+        let meta_lower = meta.to_ascii_lowercase();
+        for paid in ["\\du", "\\l+", "\\db", "database", "grant", "role", "users"] {
+            assert!(!meta_lower.contains(paid), "{lang:?} {paid}: {meta}");
+        }
+        // Por quê: o solicitante pediu (2026-12-17) que a ajuda documente `--database`,
+        // ainda que restrito à edição enterprise; os comandos e palavras-chave pagos
+        // continuam fora da ajuda do cliente community.
+        assert!(usage.contains("--database"), "{lang:?}: {usage}");
+        assert!(usage.contains("FOURALLDB_DATABASE"), "{lang:?}: {usage}");
+        let rest = usage.to_ascii_lowercase().replace("database", "");
+        for paid in ["grant", "role", "users"] {
+            assert!(!rest.contains(paid), "{lang:?} {paid}: {usage}");
         }
     }
 }

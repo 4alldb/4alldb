@@ -634,7 +634,7 @@ A binary streams from the client to the server; neither side loads the whole fil
 | Compression | zstd level 3/9/19/22 or none; a chunk that shrinks less than 3 % is stored raw (FR-28, FR-29) |
 | Parallelism | Chunks are compressed and decompressed on several cores, order preserved (FR-30) |
 | Ranges | `FETCH BINARY ... RANGE` reads only the covering chunks (FR-31) |
-| Resume | An interrupted upload resumes from the last confirmed chunk; unfinished uploads expire after 24 hours (FR-32) |
+| Resume | Not in v1: an interrupted upload stores nothing and must be retried (FR-32 is a "should"; ADR-0011) |
 | Packs | Append-only pack files of about 1 GiB; `COMPACT` frees unreferenced chunks |
 
 Compression levels: `none`, `fast`, `balanced` (default), `high`, `ultra`. The level may be set per collection (`CREATE`/`ALTER COLLECTION`), per insert or per binary replacement (`COMPRESSION`); the statement value wins.
@@ -814,14 +814,15 @@ Fixed limits, not configurable per statement: document depth 64, 10 000 fields p
 | `--tls`, `--ca <file>` | enable TLS, certificate authority to verify |
 | `--lang <tag>` | message language (`en-US`, `pt-BR`) |
 | `--json` | JSON output (default in the library, optional in the client) |
+| `--quiet`, `-q` | suppress progress output (`ingest`) |
 | `--force` | allow a local file to be overwritten by `FETCH BINARY ... TO` |
 | `--help`, `-h`; `--version`, `-V` | usage; version |
 
-Environment: `FOURALLDB_HOST`, `FOURALLDB_PORT`, `FOURALLDB_USER`, `FOURALLDB_TOKEN`, `FOURALLDB_PASSWORD`. A flag wins over the environment.
+Environment: `FOURALLDB_HOST`, `FOURALLDB_PORT`, `FOURALLDB_USER`, `FOURALLDB_TOKEN`, `FOURALLDB_PASSWORD`, `FOURALLDB_DATABASE`. A flag wins over the environment. `--database NAME` (or `FOURALLDB_DATABASE`) selects the database on enterprise servers; `4alldb help ingest` shows the ingest options.
 
 ### Ingest and search
 
-`4alldb ingest <folder> --collection NAME [--dry-run] [--ocr] [--no-binary]` loads PDF, TXT and MD files (hidden entries and symbolic links are skipped): one record per page with `DOC.source.{name,path,hash}`, `DOC.page`, `DOC.pages` and `DOC.records`, the page text as note, a `PAGE_OF` edge to a `Document` node and the original file on the first record. Content already stored is skipped; an interrupted file is loaded again; new content at the same path replaces the old.
+`4alldb ingest <folder> --collection NAME [--database DB] [--clean boilerplate|none] [--dedup report|skip|off] [--dry-run] [--ocr] [--no-binary] [--strict] [--repair] [--legacy] [--quiet]` loads PDF, TXT and MD files as one record per page (markdown/TXT split into numbered segments) and any other file as one record; hidden entries and symbolic links are skipped. Each record has `DOC.source.{name,path,hash,raw_hash}`, `DOC.page`, `DOC.pages`, `DOC.records` and `DOC.ingest.*` (pipeline version, extractor, mode, quality, text hash; the first record also carries `doc_hash`, page coverage and boilerplate count), the cleaned page text as note, a `PAGE_OF` edge to a `Document` node, and the original file is attached as a binary on the first record (unless `--no-binary`). Text is canonicalized and boilerplate/page numbers/watermarks are removed by default (`--clean=none` disables it; `--strict` refuses a file with a possible personal watermark). Exact duplicate documents/pages are reported by default (`--dedup=report`), skipped with an alias in `DOC.source.aliases` under `--dedup=skip`, or ignored under `--dedup=off`/`--legacy`. Content already stored is skipped; an interrupted file is loaded again; textless PDFs are retried with `--ocr`/`--repair`; new content at the same path replaces the old. Progress is shown on stderr by default; `--quiet` silences it. `4alldb help ingest` lists the options.
 
 `4alldb search NAME "query" [--mode hybrid|lexical|vector] [--limit N]` prints `file:page`, the score and the text around the first word found. Use `lexical` for exact wording and names.
 
@@ -941,6 +942,8 @@ SHOW SECRETS [ON <collection>]
 | `topic` | records whose notes read alike (their vectors), named by their top terms |
 | `affinity` | two records whose notes read alike though the graph ties neither to the other |
 | `duplicate` | two different binaries that share at least half of their chunks (`MinHash`). Chunks average 4 MiB, so only files of many MiB can match |
+| `duplicate_text` | two notes/pages whose word shingles share at least half of their content (`MinHash`/LSH, method `minhash-text-v1`); only a report, never deletes |
+| `duplicate_page` | two records with the same canonical text hash (`exact-text-v1`), e.g. the same page in PDF and markdown |
 
 Six of them (`community` to `affinity`) read the shape of the graph and of the notes: two records are tied by each entity they share, rarer ones weighing more, and each record keeps its 32 strongest ties. They need 30 records.
 

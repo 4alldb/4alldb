@@ -28,11 +28,13 @@ struct Args {
     lang: Option<String>,
     database: Option<String>,
     json: bool,
+    quiet: bool,
     force: bool,
     params: Map<String, Value>,
     command: Option<String>,
     file: Option<String>,
     help: bool,
+    help_topic: Option<String>,
     version: bool,
     /// `ingest` or `search`, and their options.
     sub: Option<(Subcommand, ingest::Request)>,
@@ -70,6 +72,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--lang" => a.lang = Some(next(&mut i, "--lang")?),
             "--database" => a.database = Some(next(&mut i, "--database")?),
             "--json" => a.json = true,
+            "--quiet" | "-q" => a.quiet = true,
             "--force" => a.force = true,
             "-c" => a.command = Some(next(&mut i, "-c")?),
             "--file" | "-f" => a.file = Some(next(&mut i, "--file")?),
@@ -82,31 +85,60 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             "ingest" if a.sub.is_none() => a.sub = Some((Subcommand::Ingest, Default::default())),
             "search" if a.sub.is_none() => a.sub = Some((Subcommand::Search, Default::default())),
-            "--collection" | "--mode" | "--limit" if a.sub.is_some() => {
+            "--collection" | "--mode" | "--limit" | "--clean" | "--dedup" if a.sub.is_some() => {
                 let flag = argv[i].clone();
                 let value = next(&mut i, &flag)?;
                 if let Some((_, req)) = a.sub.as_mut() {
                     match flag.as_str() {
                         "--collection" => req.collection = Some(value),
                         "--mode" => req.mode = Some(value),
+                        "--clean" => req.clean = ingest::Clean::parse(&value)?,
+                        "--dedup" => req.dedup = ingest::Dedup::parse(&value)?,
                         _ => {
                             req.limit = Some(value.parse().map_err(|_| "--limit needs a number")?);
                         }
                     }
                 }
             }
-            "--dry-run" | "--ocr" | "--no-binary" if a.sub.is_some() => {
+            "--clean=none" | "--clean=boilerplate" if a.sub.is_some() => {
+                if let Some((_, req)) = a.sub.as_mut() {
+                    let v = argv[i].split_once('=').map(|x| x.1).unwrap_or_default();
+                    req.clean = ingest::Clean::parse(v)?;
+                }
+            }
+            "--dedup=off" | "--dedup=report" | "--dedup=skip" if a.sub.is_some() => {
+                if let Some((_, req)) = a.sub.as_mut() {
+                    let v = argv[i].split_once('=').map(|x| x.1).unwrap_or_default();
+                    req.dedup = ingest::Dedup::parse(v)?;
+                }
+            }
+            "--dry-run" | "--ocr" | "--no-binary" | "--strict" | "--repair" | "--legacy"
+                if a.sub.is_some() =>
+            {
                 if let Some((_, req)) = a.sub.as_mut() {
                     match argv[i].as_str() {
                         "--dry-run" => req.dry_run = true,
                         "--ocr" => req.ocr = true,
-                        _ => req.no_binary = true,
+                        "--no-binary" => req.no_binary = true,
+                        "--strict" => req.strict = true,
+                        "--repair" => req.repair = true,
+                        _ => {
+                            req.clean = ingest::Clean::None;
+                            req.dedup = ingest::Dedup::Off;
+                        }
                     }
                 }
             }
             word if a.sub.is_some() && !word.starts_with("--") => {
                 if let Some((_, req)) = a.sub.as_mut() {
                     req.positional.push(word.to_owned());
+                }
+            }
+            "help" if a.sub.is_none() && !a.help => {
+                a.help = true;
+                if let Some(topic) = argv.get(i + 1).filter(|t| !t.starts_with('-')) {
+                    a.help_topic = Some(topic.clone());
+                    i += 1;
                 }
             }
             "--help" | "-h" => a.help = true,
@@ -636,6 +668,20 @@ fn shell(
     ExitCode::SUCCESS
 }
 
+/// Prints the general help or the help of one command; `Err` carries the unknown topic.
+fn print_help(lang: Lang, topic: Option<&str>, sub: Option<Subcommand>) -> Result<(), String> {
+    let topic = topic.map(str::to_ascii_lowercase);
+    let key = match (topic.as_deref(), sub) {
+        (Some("ingest"), _) | (None, Some(Subcommand::Ingest)) => "cli.ingest_help",
+        (Some("search"), _) | (None, Some(Subcommand::Search)) => "cli.search_usage",
+        (Some("verify"), _) => "cli.verify_usage",
+        (Some(other), _) => return Err(format!("help {other}")),
+        (None, None) => "cli.usage",
+    };
+    println!("{}", t(lang, key, &[]));
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let pre_lang = argv
@@ -661,8 +707,18 @@ fn main() -> ExitCode {
         }
     };
     if a.help {
-        println!("{}", t(lang, "cli.usage", &[]));
-        return ExitCode::SUCCESS;
+        let sub = a.sub.as_ref().map(|(kind, _)| *kind);
+        match print_help(lang, a.help_topic.as_deref(), sub) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(detail) => {
+                eprintln!(
+                    "{}\n{}",
+                    t(lang, "cli.bad_option", &[("detail", detail)]),
+                    t(lang, "cli.usage", &[])
+                );
+                return ExitCode::from(2);
+            }
+        }
     }
     if a.version {
         println!("4alldb {}", env!("CARGO_PKG_VERSION"));
@@ -779,6 +835,7 @@ fn main() -> ExitCode {
     }
     if let Some((kind, mut req)) = a.sub.take() {
         req.json = a.json;
+        req.quiet = a.quiet;
         let code = match kind {
             Subcommand::Ingest => ingest::ingest(&rt, &mut client, lang, &req),
             Subcommand::Search => ingest::search(&rt, &mut client, lang, &req),

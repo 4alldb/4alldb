@@ -1,87 +1,84 @@
-# Tutorial — 4alldb passo a passo pelo console
+# Tutorial — 4allDB do zero ao uso real
 
-Guia prático para usar o 4alldb do zero pelo terminal. Cada passo é verificável: o resultado esperado aparece junto ao comando. Detalhes completos da linguagem em `docs/guide/4ql-reference.md`, operação/administração em `docs/guide/operations.md`, guia para agentes de IA em `docs/guide/agents.md`.
+Guia prático em português para usar o 4allDB pelo terminal, do primeiro registro até ingestão de arquivos, descoberta de padrões e evidência verificável. Cada passo é verificável. Referências completas em [README.pt-BR.md](../README.pt-BR.md), [guia para agentes](guide/agents.md) e [referência 4QL](guide/4ql-reference.md).
 
 ## O que é
 
-Um registro do 4alldb carrega quatro coisas ao mesmo tempo:
+Um **registro** do 4allDB guarda quatro coisas juntas, de forma atômica:
 
-- **D** — documento JSON estruturado,
-- **V** — vetores de busca semântica (gerados da NOTE pelo modelo embutido),
-- **G** — grafo de propriedades escrito em Cypher,
-- **B** — arquivo binário opcional de qualquer tamanho.
+- **D** — documento JSON estruturado, sem schema;
+- **V** — uma **nota** em texto livre; o 4allDB gera os vetores com o modelo de embedding embutido (CPU, offline, `potion-multilingual-latin-i8`, 256 dimensões);
+- **G** — grafo de propriedades escrito em Cypher, ancorado em `self`;
+- **B** — arquivo binário opcional de qualquer tamanho, em stream, com deduplicação e metadados automáticos.
 
-Tudo é consultado por uma linguagem só, a **4QL**, pela porta **16180**.
+Tudo é consultado por uma linguagem só, a **4QL**, pela porta **16180** (TCP) ou pela API HTTP opcional.
 
 ---
 
-## Passo 1 — instalar
+## Passo 1 — instalar e iniciar
+
+Instalação no sistema (systemd; requer Linux x86_64/aarch64, Rust 1.100+ e compilador C):
 
 ```bash
-sudo ./scripts/install.sh
+sudo scripts/install.sh
 ```
 
-Ferramentas instaladas: `/usr/local/bin/4alldbd` (servidor) e `/usr/local/bin/4alldb` (cliente). Configuração em `/etc/4alldb/4alldbd.toml`; credenciais do primeiro start em `/etc/4alldb/4alldbd.env` (somente root). Sem instalar, rode a partir do repositório: `cargo build --release` e use `target/release/4alldbd` e `target/release/4alldb`.
+Isso instala `/usr/local/bin/4alldbd` (servidor) e `/usr/local/bin/4alldb` (cliente), a configuração `/etc/4alldb.conf`, a unidade `/etc/systemd/system/4alldbd.service` e a senha inicial em `/etc/4alldb/4alldbd.env` (somente root).
 
-Alternativa de desenvolvimento (sem systemd): rode o servidor na pasta de dados atual e o cliente apontando para ele.
+Para desenvolvimento, sem instalar:
 
 ```bash
-4alldbd --data-dir /tmp/4alldb-dev &
-4alldb -c "STATS"
+cargo build --release
+FOURALLDB_ADMIN_PASSWORD='uma-senha-forte-qualquer' target/release/4alldbd --data-dir ./data &
 ```
 
-## Passo 2 — conectar (shell interativo)
+O servidor escuta em `127.0.0.1:16180` por padrão. No primeiro start, `FOURALLDB_ADMIN_PASSWORD` define a senha da conta `admin`; depois disso a variável é ignorada.
+
+## Passo 2 — conectar
 
 ```bash
-4alldb
+export FOURALLDB_PASSWORD='uma-senha-forte-qualquer'
+target/release/4alldb --user admin
 ```
 
-O shell usa as variáveis de ambiente abaixo (todas opcionais; o servidor local padrão é `127.0.0.1:16180`):
+Variáveis de ambiente úteis:
 
 | Variável | Para quê |
 |---|---|
-| `FOURALLDB_HOST` / `FOURALLDB_PORT` | endereço do servidor |
-| `FOURALLDB_USER` | usuário (padrão `root`) |
-| `FOURALLDB_PASSWORD` / `FOURALLDB_TOKEN` | senha ou token de acesso |
+| `FOURALLDB_HOST` / `FOURALLDB_PORT` | endereço do servidor (padrão `127.0.0.1:16180`) |
+| `FOURALLDB_USER` | usuário (`admin` na edição community) |
+| `FOURALLDB_PASSWORD` | senha |
+| `FOURALLDB_TOKEN` | token de API (alternativa à senha) |
 
-Exemplo:
+No shell interativo, `\?` lista os comandos (`\l`, `\d [coleção]`, `\c [coleção]`, `\x`, `\json`, `\text`, `\lang pt-BR`, `\timing`, `\conninfo`, `\v`). Ctrl-C cancela uma consulta em execução sem derrubar a conexão. Para scripts e agentes, use o modo de execução única: `4alldb --user admin --json -c "..."` (códigos de saída 0 ok, 1 erro de statement, 2 erro de conexão/uso).
 
-```bash
-export FOURALLDB_HOST=127.0.0.1 FOURALLDB_PORT=16180 FOURALLDB_USER=root
-export FOURALLDB_PASSWORD=$(sudo cat /etc/4alldb/4alldbd.env | grep PASSWORD | cut -d= -f2)
-4alldb
-```
-
-## Passo 3 — criar uma coleção
+## Passo 3 — criar uma coleção e inserir D + V + G
 
 ```sql
 CREATE COLLECTION books;
 ```
 
-Resultado: `Coleção books criada.` Confirme: `SHOW COLLECTIONS;` lista `books`. Idioma das mensagens: `SET LANGUAGE 'pt-BR';` (ou inicie com `4alldb --lang pt-BR`).
-
-## Passo 4 — inserir registros (D + V + G)
-
 ```sql
 INSERT INTO books
   DOC {"title": "Dune", "year": 1965, "tags": ["sci-fi"]}
-  NOTE "Novela de ficção sobre política, religião e ecologia em um planeta deserto."
+  NOTE "Romance de ficção científica sobre política, religião e ecologia num planeta deserto."
   GRAPH $$
-    SET self:Book
+    SET self:Book, self.title = 'Dune'
     MERGE (a:Author {name: 'Frank Herbert'})
     CREATE (self)-[:WRITTEN_BY]->(a)
   $$;
 ```
 
-- `DOC` é o documento JSON (chaves de topo com `_` são reservadas do 4alldb).
-- `NOTE` é texto livre — gera os vetores de busca semântica.
-- `GRAPH` é Cypher entre `$$...$$`; `self` é o nó do próprio registro.
+- `DOC` é o objeto JSON. Chaves de topo iniciadas por `_` são reservadas do 4allDB.
+- `NOTE` é o texto livre que gera as passagens e vetores.
+- `GRAPH` é Cypher entre `$$...$$`; `self` é o nó-âncora do registro (obrigatório referenciar `self`). Sem `GRAPH`, um grafo gerado é criado automaticamente.
+- O ID retornado é um **UUIDv7** (36 caracteres, ordenado no tempo).
 
-Confirme: `GET FROM books ID '<ulid-retornado>' VERBOSITY full;` mostra documento, nota, grafo e binário. Guarde o ULID — ele é usado nos próximos passos.
+Confirme com `GET FROM books ID '<uuid-v7>' VERBOSITY full;` — aparecem documento, nota, grafo e metadados.
 
-## Passo 5 — inserir com binário
+## Passo 4 — inserir com binário e ver os metadados automáticos
 
-Prepare um arquivo (ex.: `cover.jpg`) e anexe com `BINARY STREAM`:
+Prepare um arquivo qualquer (por exemplo, `cover.jpg`) e anexe:
 
 ```sql
 INSERT INTO books
@@ -91,118 +88,194 @@ INSERT INTO books
   BINARY STREAM 'cover.jpg' COMPRESSION fast;
 ```
 
-O 4alldb fatia o arquivo (FastCDC), comprime (zstd), deduplica por BLAKE3 e **extrai metadados automaticamente** para `DOC._binary`. Veja: `GET FROM books ID '<ulid>' VERBOSITY full;` — aparecem `name`, `size`, `media_type`, `hash`, `chunks` em `_binary`.
+O 4allDB fatia o arquivo em chunks (FastCDC 1/4/16 MiB), verifica BLAKE3, comprime com zstd, deduplica por chunk e **extrai metadados automaticamente**:
 
-## Passo 6 — buscar por documento, nota e grafo
+- em `DOC._binary`: `name`, `size`, `hash`, `media_type`, `stored_size`, `compression`, `ratio`, `chunks`, `uploaded`, `warnings`; para imagens, `width/height` e EXIF; PDFs, `pages/title/author`; áudio, duração e tags; ZIP/TAR, entradas;
+- em V: uma frase automática por idioma (`en-US`, `pt-BR`);
+- em G: `(self)-[:HAS_BINARY]->(:Binary)-[:OF_TYPE]->(:MediaType)`.
+
+Inspecione:
 
 ```sql
-FIND IN books WHERE DOC.year < 1970 AND NOTE NEAR "planeta deserto" MIN SCORE 0.4
-  RETURN DOC.title, SCORE
-  ORDER BY SCORE DESC LIMIT 10;
+GET FROM books ID '<uuid-v7>' VERBOSITY full;
+FIND BINARIES WHERE media_type = 'image/jpeg' RETURN name, size, media_type ORDER BY size DESC;
+FETCH BINARY FROM books ID '<uuid-v7>' RANGE 0..1048575 TO 'parte.jpg';
 ```
 
-- `DOC.campo` filtra pelo JSON (use ponto para campos aninhados, ex.: `DOC.autor.nome`).
-- `NOTE NEAR "texto"` busca semântica; `SCORE` volta preenchido só quando há NEAR.
-- Sem filtros `DOC`/`NOTE`/`GRAPH`, `FIND IN books;` lista tudo (coleção inteira).
+O download por faixa lê apenas os chunks necessários. Um binário corrompido é detectado pelo hash na leitura.
 
-Filtros extras: `CONTAINS`, `IN [v1, v2]`, `EXISTS`, `NOT`, `OR`. Detalhes e exemplos: `HELP FIND;` dentro do shell.
-
-## Passo 7 — buscas nos metadados e no grafo (espaço único)
-
-Consulte qualquer parte do banco sem escrevar JOINs:
+## Passo 5 — buscar por documento, nota, grafo e binário
 
 ```sql
-FIND COLLECTIONS;                             -- catálogo de coleções
-FIND BINARIES WHERE media_type = 'image/jpeg' RETURN hash, size, name;
-FIND NODES WHERE p.name = 'Frank Herbert' RETURN labels, owner;
-FIND RELATIONSHIPS WHERE type = 'WRITTEN_BY';
-FIND PASSAGES WHERE record = '<ulid>';
-FIND CHUNKS;                                  -- somente leitura
+FIND IN books
+  WHERE DOC.year < 1970
+    AND DOC.tags CONTAINS 'sci-fi'
+    AND NOTE NEAR "política e ecologia num planeta deserto" MIN SCORE 0.2
+    AND GRAPH MATCH (self)-[:WRITTEN_BY]->(:Author {name: 'Frank Herbert'})
+  RETURN DOC.title, SCORE, BINARY.size
+  ORDER BY SCORE DESC
+  LIMIT 10;
 ```
 
-Campos de filtro e retorno por tipo: ver a tabela em `docs/guide/4ql-reference.md`. Uma coleção chamada `binaries` continua acessível por `FIND IN binaries;` — a palavra é contextual, não reservada.
+- `DOC.caminho` atravessa arrays (`autor.nome` casa qualquer elemento) e aceita `= != < <= > >=`, `IN [...]`, `CONTAINS`, `EXISTS`, `NOT/AND/OR`.
+- `NOTE NEAR` é **híbrido** por padrão (cosseno + escore lexical). Use `USING LEXICAL` para nomes/códigos exatos e `USING VECTOR` para significado puro. `MIN SCORE` corta resultados fracos; `TOP k` escolhe os melhores antes do `LIMIT`.
+- `GRAPH MATCH` restringe pelo grafo (`self` é o registro candidato). Caminhos variáveis têm teto de saltos (padrão 10).
+- `EXPLAIN FIND ...` mostra o plano (índice x varredura); `FIND INDEXES` lista índices; crie índices com `CREATE INDEX ON books (year);`.
 
-## Passo 8 — grafo direto com GRAPH WRITE
-
-O `GRAPH WRITE` cria e apaga elementos do grafo **fora de um registro** (elementos "livres"):
+Para consultar o grafo diretamente:
 
 ```sql
--- 1. Simulação (dry run): sem EXPECT, nada é gravado
-GRAPH WRITE $$CREATE (t:Tag {name: 'sci-fi'})$$;
-
--- 2. Aplicação: EXPECT declara a contagem esperada (INV-15)
-GRAPH WRITE $$CREATE (t:Tag {name: 'sci-fi'})$$ EXPECT 1;
-
--- 3. Consultar e ligar a um registro
-CYPHER $$MATCH (t:Tag {name: 'sci-fi'}) RETURN t.name$$;
+CYPHER $$ MATCH (b:Book)-[:WRITTEN_BY]->(a:Author) RETURN a.name, count(b) AS total ORDER BY total DESC $$;
 ```
 
-Regras de segurança (INV-16):
-
-- âncoras `Record` e rótulos/tipos reservados (`Binary`, `MediaType`, `HAS_BINARY`, `OF_TYPE`) nunca são alvo — erro `GRF-FORBIDDEN`, mesmo com `FORCE`;
-- elemento de outro registro ou legado exige `FORCE` + papel admin — erro `4QL-GRAPH-OWNERSHIP`;
-- elementos **livres** sobrevivem ao GC e à exclusão do registro que os referenciou.
-
-## Passo 9 — atualizar e apagar (EXPECT obrigatório em massa)
-
-Toda escrita em massa exige `EXPECT <contagem>`; sem `EXPECT` é **simulação** (nada muda):
+## Passo 6 — índices, diagnóstico e sessão
 
 ```sql
-UPDATE books WHERE DOC.title = 'Dune' SET DOC.year = 1966;        -- simulação
-UPDATE books WHERE DOC.title = 'Dune' SET DOC.year = 1966 EXPECT 1;
-UPDATE * WHERE DOC.year > 1900 SET DOC.revisado = true EXPECT 2;  -- multi-coleção
-DELETE FROM books WHERE DOC.year < 1900;                          -- simulação
+CREATE INDEX ON books (year);
+EXPLAIN FIND IN books WHERE DOC.year = 1965;
+SHOW COLLECTIONS;
+DESCRIBE books;      -- campos observados, contagens, índices e amostra
+STATS;               -- records, vetores, nós, chunks, bytes, consultas, modelo
+HELP FIND;           -- sintaxe e exemplo de cada comando
+```
+
+Idioma das mensagens: `SET LANGUAGE 'pt-BR';` ou `4alldb --lang pt-BR`. Palavras-chave, códigos de erro, campos JSON e rótulos de grafo nunca mudam com o idioma.
+
+## Passo 7 — atualizar, apagar e escrita em massa com segurança
+
+```sql
+-- Simulação: em UMA coleção, UPDATE/DELETE com WHERE/ID aplicam de imediato.
+-- Use EXPECT para conferir a contagem dentro do lock e abortar tudo se divergir.
+UPDATE books WHERE DOC.year < 1900 SET DOC.archived = true EXPECT 2;
 DELETE FROM books WHERE DOC.year < 1900 EXPECT 1;
-DELETE FROM books ALL EXPECT 5;                                   -- apaga tudo que casar
+
+-- Escrita multi-coleção: sem EXPECT é simulação (nada é gravado)
+UPDATE * WHERE DOC.archived = true SET DOC.hidden = true;
+UPDATE * WHERE DOC.archived = true SET DOC.hidden = true EXPECT 12;
+
+-- Concorrência otimista
+UPDATE books ID '<uuid-v7>' IF VERSION 1 SET DOC.rating = 5;
 ```
 
-Confira a simulação no campo `dry_run` do resultado (`4alldb --json`). Erros úteis: `4QL-EXPECT-MISMATCH` (contagem divergente, nada gravado), `4QL-UNSAFE-DELETE` (sem WHERE/ID/ALL).
+- `UPDATE`/`DELETE` sem `ID`, `WHERE` ou `ALL` falham (`4QL-UNSAFE-UPDATE`/`4QL-UNSAFE-DELETE`).
+- `EXPECT n` divergente → `4QL-EXPECT-MISMATCH`, nada é gravado. `MAX n` limita linhas afetadas (`4QL-MAX-AFFECTED`).
+- `IF VERSION` desatualizado → `REC-VERSION-CONFLICT`; releia com `GET` e repita.
+- Escritas multi-coleção/massa emitem linha de auditoria (sem os valores).
+- Elementos do grafo criados por um registro pertencem a ele; outros registros podem referenciar, não alterar (`4QL-GRAPH-OWNERSHIP`). `GRAPH WRITE` cria/edita elementos livres: sem `EXPECT` é simulação.
 
-## Passo 10 — índices, planos e diagnóstico
-
-```sql
-CREATE INDEX ON books (year);      -- acelera DOC.year
-EXPLAIN FIND IN books WHERE DOC.year = 1965;  -- plano real (índice usado)
-DESCRIBE books;                    -- campos encontrados, índices, amostra
-STATS;                             -- contadores: records, nodes, chunks, free_nodes...
-HELP FIND;                         -- sintaxe e exemplo de cada comando
-```
-
-## Passo 11 — baixar o binário
-
-```sql
-FETCH BINARY FROM books ID '<ulid>' TO 'saida.jpg';
-FETCH BINARY FROM books ID '<ulid>' RANGE 0..1048576 TO 'parte.jpg';
-```
-
-## Passo 12 — one-shot para scripts e agentes
+## Passo 8 — buscar dentro de arquivos (ingestão + citação)
 
 ```bash
-4alldb -c "FIND IN books WHERE DOC.year = 1965 RETURN DOC.title"           # texto
-4alldb --json -c "FIND IN * RETURN DOC.title, COLLECTION"                  # JSON
+4alldb --user admin ingest ~/manuais --collection manuais --dry-run   # inspeciona sem gravar
+4alldb --user admin ingest ~/manuais --collection manuais            # PDF, TXT, MD: um registro por página
+4alldb --user admin search manuais "como pedir férias"               # mostra arquivo:página, score e trecho
 ```
 
-Mesmo conteúdo nos dois formatos. Com `--json`, simulações aparecem em `extra.dry_run` e o plano do `EXPLAIN` em `plan`. Códigos de erro estáveis (`4QL-SYNTAX-001`, `4QL-EXPECT-MISMATCH`, `GRF-FORBIDDEN`…) permitem automatizar por código, não por texto.
+- PDF, TXT e MD viram **um registro por página** com `DOC.source.{name,path,hash}`, `DOC.page`, `DOC.pages`, `DOC.records`; a nota é o texto da página; o binário original fica anexado ao primeiro registro. Outros arquivos viram um registro com o binário.
+- Idempotente pelo hash BLAKE3: repetir só carrega o que mudou; carga interrompida é completada; arquivo alterado no mesmo caminho substitui o antigo.
+- `--ocr` lê páginas digitalizadas com `pdftoppm` + `tesseract`; `--no-binary` não envia o original; `--quiet` silencia o progresso.
+- `search --mode hybrid|lexical|vector` — use `lexical` para nomes e identificadores.
 
-## Passo 13 — serviço systemd
+Busca combinada nos arquivos ingeridos:
+
+```sql
+FIND IN manuais
+  WHERE DOC.source.name = 'manual.pdf'
+    AND NOTE NEAR "férias" MIN SCORE 0.2
+  RETURN DOC.page, SCORE, NOTE
+  ORDER BY SCORE DESC LIMIT 5;
+```
+
+## Passo 9 — descoberta de padrões e relações
+
+```sql
+DISCOVER ON books KIND entity;        -- campos que repetem e podem virar nós
+DISCOVER ON books KIND dependency;    -- A -> B em >= 99% dos registros
+DISCOVER ON books KIND community TOP 10;
+DISCOVER ON books KIND duplicate;     -- binários quase iguais (MinHash)
+RELATED TO books ID '<uuid-v7>' TOP 5;
+```
+
+- Cada linha traz `kind`, `subject`, `score`, `support`, `state`, `method`, `method_version`, `as_of` e explicação em `en-US`/`pt-BR`.
+- A descoberta é estatística e determinística, **sem LLM e sem rede**; não grava nos registros, no grafo do usuário nem na evidência.
+- `WITH DERIVED` usa a camada derivada (cache reconstruível) só durante a consulta; `SHOW GRAPH RULES`, `DERIVE STATUS`, `DERIVE REBUILD` controlam regras.
+- Campos com aparência de credencial são protegidos: `MARK SECRET`, `UNMARK SECRET`, `SHOW SECRETS` (nunca mostram valores).
+
+## Passo 10 — evidência verificável
+
+```sql
+EVIDENCE STATUS;      -- tree_size, checkpoints, chave pública (extra.evidence.public_key)
+PROVE RECORD FROM books ID '<uuid-v7>' WITH PAYLOAD;
+PROVE FIND IN books WHERE DOC.year = 1965 LIMIT 5;
+PROVE ABSENCE RECORD FROM books ID '<uuid-v7>';
+```
+
+Cada escrita/atualização/exclusão acrescenta uma folha ao log de Merkle append-only, na mesma transação. Checkpoints são assinados com ML-DSA-65 (pós-quântico). O bundle retornado em `extra.evidence` é verificado **offline**:
 
 ```bash
-sudo systemctl start 4alldbd && sudo systemctl enable 4alldbd
-systemctl status 4alldbd
-journalctl -u 4alldbd -f
+4alldb --json -c "EVIDENCE STATUS" > status.json
+# guarde extra.evidence.public_key em public_key.txt
+4alldb --json -c "PROVE RECORD FROM books ID '<uuid-v7>' WITH PAYLOAD" > reply.json
+# extraia extra.evidence de reply.json para bundle.json
+4alldb verify bundle.json --key public_key.txt
 ```
 
-Porta ocupada? O erro indica como mudar (`--port` no TOML, prioridade: TOML > flags > ambiente `FOURALLDB_<CHAVE>`).
+A evidência prova existência/ausência do conteúdo registrado, não que o conteúdo seja verdadeiro nem cobre o que foi escrito com evidência desligada. Vetores e camada derivada ficam fora do hash do registro.
+
+## Passo 11 — API HTTP para agentes
+
+Habilite a porta em `/etc/4alldb.conf` (ou `--config`):
+
+```toml
+http_port = 16181
+```
+
+Crie um token (o segredo aparece uma única vez) e chame a API:
+
+```bash
+4alldb --user admin -c "CREATE TOKEN FOR admin"
+curl -sS -H "Authorization: Bearer $FOURALLDB_TOKEN" http://127.0.0.1:16181/v1/server
+curl -sS -H "Authorization: Bearer $FOURALLDB_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"FIND IN books WHERE NOTE NEAR $q RETURN DOC.title, SCORE LIMIT 5","params":{"q":"planeta deserto"}}' \
+  http://127.0.0.1:16181/v1/query
+```
+
+A API é sem estado, usa a mesma 4QL, o mesmo JSON e os mesmos códigos de erro do TCP. Contrato em [docs/spec/http-api.yaml](spec/http-api.yaml); outras linguagens podem implementar o [protocolo de frames](spec/protocol.md).
+
+## Passo 12 — operação: backup, manutenção e serviço
+
+```sql
+STATS;
+REINDEX books;                          -- regenera vetores com o modelo atual
+COMPACT;                                -- libera chunks sem referência
+BACKUP TO '/var/backups/4alldb/2026-12-17';
+```
+
+```bash
+# restauração offline (servidor parado)
+sudo systemctl stop 4alldbd
+sudo -u 4alldb 4alldbd restore --from /var/backups/4alldb/2026-12-17 --data-dir /var/lib/4alldb
+sudo systemctl start 4alldbd
+```
+
+- O restore confere BLAKE3 de cada arquivo e as contagens contra `MANIFEST.json`.
+- `EXPORT TO 'dir'` / `IMPORT FROM 'dir'` movem dados entre versões/instalações.
+- TLS remoto obrigatório: configure `bind`, `tls_cert`, `tls_key` e use `4alldb --host ... --tls --ca ca.pem`; a troca de chaves é híbrida pós-quântica `X25519MLKEM768` com fallback X25519.
+- `journalctl -u 4alldbd -f` mostra logs estruturados; `SHOW SLOW` lista consultas lentas (admin).
 
 ## Solução de problemas rápidos
 
 | Sintoma | Causa e saída |
 |---|---|
-| `4QL-EXPECT-MISMATCH` | a contagem real divergiu do EXPECT; nada foi gravado — ajuste e repita |
-| `4QL-UNSAFE-DELETE` | DELETE sem WHERE/ID/ALL; adicione filtro ou `ALL` |
-| `GRF-FORBIDDEN` | alvo é âncora ou rótulo reservado; não é contornável |
-| `4QL-GRAPH-OWNERSHIP` | elemento é de outro registro; `FORCE` + admin |
-| `AUTH-FORBIDDEN` | papel insuficiente; use usuário admin para FORCE |
-| porta ocupada no start | mudar `--port` no TOML (erro indica a configuração) |
+| `4QL-EXPECT-MISMATCH` | a contagem real divergiu do `EXPECT`; nada foi gravado — ajuste e repita |
+| `4QL-UNSAFE-DELETE` / `4QL-UNSAFE-UPDATE` | falta `ID`/`WHERE`/`ALL`; adicione alvo |
+| `4QL-EXPECT-MISMATCH` em multi-coleção | sem `EXPECT` era simulação; veja `extra.dry_run` e reenvie com `EXPECT n` |
+| `GRF-FORBIDDEN` | alvo é âncora ou rótulo/tipo reservado (`Record`, `Binary`, `MediaType`, `HAS_BINARY`, `OF_TYPE`); `FORCE` não contorna |
+| `4QL-GRAPH-OWNERSHIP` | elemento pertence a outro registro; referencie em vez de alterar |
+| `VEC-STALE-MODEL` | vetores de modelo antigo; rode `REINDEX` (admin) |
+| `REC-NOT-FOUND` | não é erro: `counts.returned = 0` com aviso; confira o ID |
+| `AUTH-FORBIDDEN` | papel insuficiente; na community, operações administrativas exigem `admin` |
+| porta ocupada no start | erro nomeia a porta e a configuração; ajuste `port` em `/etc/4alldb.conf` |
+| `SRV-FORMAT-OLDER` | diretório de formato antigo; exporte com a versão antiga e importe num diretório novo |
 
-Próximos passos: benchmarks em `docs/benchmarks.md`; referência completa da 4QL em `docs/guide/4ql-reference.md`; operação, backup e restore em `docs/guide/operations.md`.
+Próximos passos: [README.pt-BR.md](../README.pt-BR.md), [guia para agentes](guide/agents.md), [referência 4QL](guide/4ql-reference.md), [operações](guide/operations.md), [benchmarks](benchmarks.md).

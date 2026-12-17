@@ -20,6 +20,11 @@ pub fn select(rt: &tokio::runtime::Runtime, c: &mut Client, name: &str) -> Resul
     if !valid {
         return Err(format!("DB-NAME {name}"));
     }
+    // Every new session starts in `default`; sending USE would fail on the community server,
+    // which has no USE statement (FR-85/FR-86).
+    if name == fouralldb_core::engine::DEFAULT_DATABASE {
+        return Ok(());
+    }
     rt.block_on(c.query(
         &format!("USE {name}"),
         Value::Object(Map::new()),

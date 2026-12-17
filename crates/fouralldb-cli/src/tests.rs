@@ -108,6 +108,99 @@ fn a_parameter_value_can_be_read_from_a_file_and_stays_a_string() {
     assert!(missing.contains("/definitely/not/here.txt"), "{missing}");
 }
 
+// @id TEST-UI-cli-102 @fr FR-85 @fr FR-101 @type UI
+// Por quê: o solicitante pediu (2026-12-17) que `--database` valha também para o ingest,
+// antes ou depois do subcomando.
+#[test]
+fn database_option_is_accepted_before_or_after_ingest() {
+    for args in [
+        [
+            "--database",
+            "vendas",
+            "ingest",
+            "/tmp",
+            "--collection",
+            "books",
+        ],
+        [
+            "ingest",
+            "/tmp",
+            "--collection",
+            "books",
+            "--database",
+            "vendas",
+        ],
+    ] {
+        let argv: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        let a = parse_args(&argv).unwrap();
+        assert_eq!(a.database.as_deref(), Some("vendas"));
+        let (kind, req) = a.sub.unwrap();
+        assert_eq!(kind, Subcommand::Ingest);
+        assert_eq!(req.collection.as_deref(), Some("books"));
+    }
+}
+
+// @id TEST-UI-cli-103 @fr OR-08 @type UI
+// Por quê: o solicitante usa `4alldb help ingest`; a ajuda precisa funcionar sem conexão.
+#[test]
+fn help_accepts_a_command_topic_and_ingest_accepts_help() {
+    let a = parse_args(&["help".into(), "ingest".into()]).unwrap();
+    assert!(a.help);
+    assert_eq!(a.help_topic.as_deref(), Some("ingest"));
+    let a = parse_args(&["ingest".into(), "--help".into()]).unwrap();
+    assert!(a.help);
+    assert!(matches!(a.sub, Some((Subcommand::Ingest, _))));
+}
+
+// @id TEST-UI-cli-104 @fr FR-125 @type UI
+#[test]
+fn ingest_cleaning_dedup_and_legacy_flags_parse() {
+    let a = parse_args(&[
+        "ingest".into(),
+        "/tmp".into(),
+        "--collection".into(),
+        "books".into(),
+        "--clean=none".into(),
+        "--dedup=skip".into(),
+        "--strict".into(),
+        "--repair".into(),
+    ])
+    .unwrap();
+    let (_, req) = a.sub.unwrap();
+    assert_eq!(req.clean, ingest::Clean::None);
+    assert_eq!(req.dedup, ingest::Dedup::Skip);
+    assert!(req.strict && req.repair);
+    let legacy = parse_args(&[
+        "ingest".into(),
+        "/tmp".into(),
+        "--collection".into(),
+        "books".into(),
+        "--legacy".into(),
+    ])
+    .unwrap();
+    let (_, req) = legacy.sub.unwrap();
+    assert_eq!(req.clean, ingest::Clean::None);
+    assert_eq!(req.dedup, ingest::Dedup::Off);
+    assert!(
+        parse_args(&[
+            "ingest".into(),
+            "/tmp".into(),
+            "--clean".into(),
+            "bogus".into()
+        ])
+        .is_err()
+    );
+    assert!(
+        parse_args(&[
+            "ingest".into(),
+            "/tmp".into(),
+            "--dedup".into(),
+            "bogus".into()
+        ])
+        .is_err()
+    );
+}
+
 // @id TEST-UI-cli-101 @fr FR-85 @type UI
 // Why: the shell switches and lists databases; \c keeps meaning "current collection".
 #[test]

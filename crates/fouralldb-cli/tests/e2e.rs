@@ -496,11 +496,18 @@ fn the_cli_speaks_en_us_unless_the_lang_flag_says_otherwise() {
         "--version",
         "--help",
         "--collection",
+        "--clean",
+        "--dedup",
         "--mode",
         "--limit",
         "--dry-run",
         "--ocr",
         "--no-binary",
+        "--strict",
+        "--repair",
+        "--legacy",
+        "--database",
+        "--quiet",
         "verify",
     ] {
         assert!(en.contains(flag) && pt.contains(flag), "{flag}");
@@ -511,6 +518,7 @@ fn the_cli_speaks_en_us_unless_the_lang_flag_says_otherwise() {
         "FOURALLDB_USER",
         "FOURALLDB_PASSWORD",
         "FOURALLDB_TOKEN",
+        "FOURALLDB_DATABASE",
     ] {
         assert!(en.contains(env) && pt.contains(env), "{env}");
     }
@@ -1432,6 +1440,52 @@ fn json_of(o: &std::process::Output) -> serde_json::Value {
     serde_json::from_str(out(o).lines().last().unwrap_or("null")).unwrap_or_default()
 }
 
+// @id TEST-E2E-ingest-004 @fr OR-08 @type E2E-T1
+// Por quê: o solicitante pediu (2026-12-17) que `4alldb help ingest` documente
+// `--database` (mesmo restrito à edição enterprise) e as opções de verbosidade.
+#[test]
+fn help_ingest_lists_database_and_progress_options_without_connecting() {
+    for args in [
+        vec!["help", "ingest"],
+        vec!["ingest", "--help"],
+        vec!["--lang", "pt-BR", "help", "ingest"],
+    ] {
+        let o = Command::new(cli_bin()).args(&args).output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", err(&o));
+        let text = out(&o);
+        for flag in ["--collection", "--database", "--quiet", "--json"] {
+            assert!(text.contains(flag), "{args:?}: {flag}: {text}");
+        }
+        assert!(
+            text.contains("enterprise") || text.contains("Enterprise"),
+            "{args:?}: {text}"
+        );
+    }
+}
+
+// @id TEST-E2E-ingest-005 @fr FR-101 @type E2E-T1
+// Por quê: o solicitante pediu (2026-12-17) progresso visível por padrão e um jeito de silenciá-lo.
+#[test]
+fn ingest_shows_progress_by_default_and_quiet_silences_it() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hello progress").unwrap();
+    std::fs::write(dir.path().join("b.bin"), [0u8, 1, 2, 3]).unwrap();
+    let folder = dir.path().to_str().unwrap();
+    let loud = s.cli(&["ingest", folder, "--collection", "loud"]);
+    assert_eq!(loud.status.code(), Some(0), "{}", err(&loud));
+    let progress = err(&loud);
+    assert!(progress.contains('%'), "{progress}");
+    assert!(
+        progress.contains("a.txt") && progress.contains("b.bin"),
+        "{progress}"
+    );
+    assert!(out(&loud).contains("Loaded"), "{}", out(&loud));
+    let quiet = s.cli(&["ingest", folder, "--collection", "quiet", "--quiet"]);
+    assert_eq!(quiet.status.code(), Some(0), "{}", err(&quiet));
+    assert!(err(&quiet).is_empty(), "{}", err(&quiet));
+}
+
 // @id TEST-E2E-ingest-001 @fr FR-101 @type E2E-T1
 // Needs poppler-utils (`pdftotext`), as the command itself does.
 #[test]
@@ -1465,7 +1519,7 @@ fn ingest_loads_each_page_once_and_search_cites_it() {
 
     let dry = ingest(&["--dry-run"]);
     assert_eq!(dry.status.code(), Some(0), "{}", err(&dry));
-    assert_eq!(json_of(&dry)["files"], 2);
+    assert_eq!(json_of(&dry)["files"], 3);
     let none = s.cli(&["--json", "-c", "SHOW COLLECTIONS"]);
     assert!(
         json_of(&none)["rows"].as_array().unwrap().is_empty(),
@@ -1480,15 +1534,16 @@ fn ingest_loads_each_page_once_and_search_cites_it() {
         (
             r["files"].as_u64(),
             r["records"].as_u64(),
+            r["textless"].as_u64(),
             r["ignored"].as_u64()
         ),
-        (Some(2), Some(3), Some(1)),
+        (Some(3), Some(4), Some(1), Some(0)),
         "{r}"
     );
     let again = json_of(&ingest(&[]));
     assert_eq!(
         (again["files"].as_u64(), again["skipped"].as_u64()),
-        (Some(0), Some(2))
+        (Some(0), Some(3))
     );
 
     let found = s.cli(&["search", "d", "cafeteria closes", "--limit", "1", "--json"]);
@@ -1513,11 +1568,11 @@ fn ingest_loads_each_page_once_and_search_cites_it() {
     let n = s.cli(&["--json", "-c", "FIND IN d RETURN ID"]);
     assert_eq!(
         json_of(&n)["rows"].as_array().unwrap().len(),
-        2,
+        3,
         "{}",
         out(&n)
     );
-    // The original travels with the first page.
+    // The original travels with the first record of every file, including a binary-only file.
     let b = s.cli(&[
         "--json",
         "-c",
@@ -1528,6 +1583,351 @@ fn ingest_loads_each_page_once_and_search_cites_it() {
         "{}",
         out(&b)
     );
+    let photo = s.cli(&[
+        "--json",
+        "-c",
+        "FIND IN d WHERE DOC.source.name = 'photo.bin' RETURN DOC.page, DOC._binary.name, DOC._binary.size",
+    ]);
+    let row = &json_of(&photo)["rows"][0];
+    assert_eq!(
+        (
+            row["DOC.page"].as_u64(),
+            row["DOC._binary.name"].as_str(),
+            row["DOC._binary.size"].as_u64()
+        ),
+        (Some(1), Some("photo.bin"), Some(4)),
+        "{}",
+        out(&photo)
+    );
+}
+
+// @id TEST-E2E-ingest-006 @fr FR-85 @fr FR-101 @type E2E-T1
+// Por quê: `--database default` não precisa enviar USE (a sessão já nasce no default), então
+// também funciona contra o servidor community; os demais bancos são da edição enterprise.
+#[test]
+fn ingest_accepts_the_default_database_option() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hello database").unwrap();
+    let o = s.cli(&[
+        "--database",
+        "default",
+        "ingest",
+        dir.path().to_str().unwrap(),
+        "--collection",
+        "dbopt",
+        "--json",
+        "--quiet",
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(json_of(&o)["files"], 1);
+    let b = s.cli(&["--json", "-c", "FIND BINARIES RETURN name"]);
+    assert_eq!(json_of(&b)["rows"][0]["name"], "a.txt", "{}", out(&b));
+}
+
+// @id TEST-E2E-ingest-007 @fr FR-123 @type E2E-T1
+#[test]
+fn ingest_reports_and_skips_exact_duplicates_with_aliases() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let base = "Shared chapter text with plenty of words to identify the same work in two formats.";
+    std::fs::write(dir.path().join("a.txt"), base).unwrap();
+    // Same canonical text, different bytes (extra spacing and line break).
+    std::fs::write(
+        dir.path().join("b.txt"),
+        format!("  {}\n", base.replace(' ', "  ")),
+    )
+    .unwrap();
+    let folder = dir.path().to_str().unwrap();
+    let report = json_of(&s.cli(&["ingest", folder, "--collection", "rep", "--json", "--quiet"]));
+    assert_eq!(
+        (
+            report["files"].as_u64(),
+            report["duplicates_exact"].as_u64(),
+            report["aliases"].as_u64()
+        ),
+        (Some(2), Some(1), Some(0)),
+        "{report}"
+    );
+    let skip = json_of(&s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "skp",
+        "--dedup=skip",
+        "--json",
+        "--quiet",
+    ]));
+    assert_eq!(
+        (
+            skip["files"].as_u64(),
+            skip["records"].as_u64(),
+            skip["aliases"].as_u64(),
+            skip["duplicates_exact"].as_u64()
+        ),
+        (Some(1), Some(1), Some(1), Some(1)),
+        "{skip}"
+    );
+    let rows = s.cli(&[
+        "--json",
+        "-c",
+        "FIND IN skp RETURN DOC.source.name, DOC.source.aliases",
+    ]);
+    assert_eq!(
+        json_of(&rows)["rows"].as_array().unwrap().len(),
+        1,
+        "{}",
+        out(&rows)
+    );
+    let listed = out(&rows);
+    assert!(
+        listed.contains("b.txt") && listed.contains("\"hash\""),
+        "{listed}"
+    );
+    // Repeating the run is idempotent: no new alias is added.
+    let again = json_of(&s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "skp",
+        "--dedup=skip",
+        "--json",
+        "--quiet",
+    ]));
+    assert_eq!(
+        (
+            again["skipped"].as_u64(),
+            again["aliases"].as_u64(),
+            again["duplicates_exact"].as_u64()
+        ),
+        (Some(1), Some(0), Some(1)),
+        "{again}"
+    );
+}
+
+// @id TEST-E2E-ingest-008 @fr FR-122 @type E2E-T1
+#[test]
+fn ingest_cleans_boilerplate_and_watermarks_and_strict_refuses_them() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let md = "# Um\nConteudo unico do primeiro capitulo com palavras suficientes.\nPage 1\nCabecalho repetido\nLicensed to alguem@example.com\n\n# Dois\nConteudo unico do segundo capitulo com palavras suficientes.\nPage 2\nCabecalho repetido\nLicensed to alguem@example.com\n\n# Tres\nConteudo unico do terceiro capitulo com palavras suficientes.\nPage 3\nCabecalho repetido\nLicensed to alguem@example.com\n";
+    std::fs::write(dir.path().join("livro.md"), md).unwrap();
+    let folder = dir.path().to_str().unwrap();
+    let o = s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "clean",
+        "--json",
+        "--quiet",
+    ]);
+    let j = json_of(&o);
+    assert_eq!(
+        (j["files"].as_u64(), j["records"].as_u64()),
+        (Some(1), Some(3)),
+        "{j}"
+    );
+    assert!(j["boilerplate_removed"].as_u64().unwrap() >= 9, "{j}");
+    assert_eq!(j["quarantined"], 1, "{j}");
+    let notes = s.cli(&["--json", "-c", "FIND IN clean RETURN NOTE"]);
+    let text = out(&notes);
+    assert!(text.contains("primeiro capitulo"), "{text}");
+    assert!(
+        !text.contains("alguem@example.com") && !text.contains("Cabecalho repetido"),
+        "{text}"
+    );
+    let pages = s.cli(&["--json", "-c", "FIND IN clean RETURN DOC.page"]);
+    let mut got: Vec<u64> = json_of(&pages)["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["DOC.page"].as_u64().unwrap())
+        .collect();
+    got.sort_unstable();
+    assert_eq!(got, vec![1, 2, 3], "{}", out(&pages));
+    // strict refuses the file instead of cleaning a possible personal watermark.
+    let st = s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "strict",
+        "--strict",
+        "--json",
+        "--quiet",
+    ]);
+    assert_eq!(st.status.code(), Some(1), "{}{}", out(&st), err(&st));
+    assert_eq!(json_of(&st)["failed"], 1);
+    assert_eq!(json_of(&st)["files"], 0);
+    // legacy keeps boilerplate and does not dedup.
+    let legacy = json_of(&s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "legacy",
+        "--legacy",
+        "--json",
+        "--quiet",
+    ]));
+    assert_eq!(legacy["boilerplate_removed"], 0, "{legacy}");
+    let notes = s.cli(&["--json", "-c", "FIND IN legacy RETURN NOTE"]);
+    assert!(out(&notes).contains("Licensed to"), "{}", out(&notes));
+}
+
+// @id TEST-E2E-ingest-009 @fr FR-123 @fr FR-101 @type E2E-T1
+// Needs `pdftoppm` and `tesseract` with the `por` and `eng` data, as the OCR test does.
+#[test]
+fn a_textless_pdf_is_retried_with_ocr_and_not_skipped_forever() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(
+        docs.join("scan.pdf"),
+        scanned_pdf("INVOICE APPROVED BY THE COMMITTEE", dir.path()),
+    )
+    .unwrap();
+    let folder = docs.to_str().unwrap();
+    let first = json_of(&s.cli(&["ingest", folder, "--collection", "r", "--json", "--quiet"]));
+    assert_eq!(
+        (first["files"].as_u64(), first["textless"].as_u64()),
+        (Some(1), Some(1)),
+        "{first}"
+    );
+    let again = json_of(&s.cli(&["ingest", folder, "--collection", "r", "--json", "--quiet"]));
+    assert_eq!(
+        (again["skipped"].as_u64(), again["retried"].as_u64()),
+        (Some(1), Some(0)),
+        "{again}"
+    );
+    let ocr = s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "r",
+        "--ocr",
+        "--json",
+        "--quiet",
+    ]);
+    let retried = json_of(&ocr);
+    assert_eq!(
+        (retried["textless"].as_u64(), retried["retried"].as_u64()),
+        (Some(0), Some(1)),
+        "{retried}{}",
+        err(&ocr)
+    );
+    let found = s.cli(&["search", "r", "invoice committee", "--mode", "lexical"]);
+    assert!(out(&found).contains("scan.pdf:1"), "{}", out(&found));
+    let final_run = json_of(&s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "r",
+        "--ocr",
+        "--json",
+        "--quiet",
+    ]));
+    assert_eq!(final_run["skipped"], 1, "{final_run}");
+}
+
+// @id TEST-E2E-ingest-010 @fr FR-125 @type E2E-T1
+#[test]
+fn ingest_limit_and_mode_flags_are_honored() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("a.txt"),
+        "first file with enough words to index",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("b.txt"),
+        "second file with enough words to index",
+    )
+    .unwrap();
+    let folder = dir.path().to_str().unwrap();
+    let limited = json_of(&s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "lim",
+        "--limit",
+        "1",
+        "--mode",
+        "none",
+        "--json",
+        "--quiet",
+    ]));
+    assert_eq!(limited["files"], 1, "{limited}");
+    assert_eq!(limited["records"], 1, "{limited}");
+    let bad = s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "lim",
+        "--mode",
+        "nonsense",
+    ]);
+    assert_eq!(bad.status.code(), Some(2), "{}", err(&bad));
+}
+
+// @id TEST-E2E-ingest-011 @fr FR-123 @fr FR-124 @type E2E-T1
+#[test]
+fn ingest_reports_and_skips_near_duplicate_texts() {
+    let s = Server::start(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut x = 0x1234_5678_9ABC_DEF0u64;
+    let mut tokens = Vec::new();
+    for _ in 0..140 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        tokens.push(format!("w{:04}", x % 5000));
+    }
+    let base = tokens.join(" ");
+    let mut edited = tokens.clone();
+    edited[30] = "changed".into();
+    edited[90] = "another".into();
+    std::fs::write(dir.path().join("a.txt"), &base).unwrap();
+    std::fs::write(dir.path().join("b.txt"), edited.join(" ")).unwrap();
+    let folder = dir.path().to_str().unwrap();
+    let report = json_of(&s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "near_rep",
+        "--json",
+        "--quiet",
+    ]));
+    assert_eq!(
+        (report["files"].as_u64(), report["duplicates_near"].as_u64()),
+        (Some(2), Some(1)),
+        "{report}"
+    );
+    let skip = json_of(&s.cli(&[
+        "ingest",
+        folder,
+        "--collection",
+        "near_skip",
+        "--dedup=skip",
+        "--json",
+        "--quiet",
+    ]));
+    assert_eq!(
+        (
+            skip["files"].as_u64(),
+            skip["duplicates_near"].as_u64(),
+            skip["aliases"].as_u64()
+        ),
+        (Some(1), Some(1), Some(1)),
+        "{skip}"
+    );
+    let rows = s.cli(&[
+        "--json",
+        "-c",
+        "FIND IN near_skip RETURN DOC.source.aliases",
+    ]);
+    let text = out(&rows);
+    assert!(text.contains("near") && text.contains("b.txt"), "{text}");
 }
 
 // @id TEST-E2E-ingest-002 @fr FR-101 @type E2E-T1

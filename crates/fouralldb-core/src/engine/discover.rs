@@ -34,7 +34,7 @@ const MAX_ITEMS: usize = 12;
 const MAX_PAIRS: usize = 20_000;
 
 /// The kinds a report may hold, in the order they are listed.
-pub(crate) const KINDS: [&str; 17] = [
+pub(crate) const KINDS: [&str; 19] = [
     "entity",
     "identifier",
     "property",
@@ -52,6 +52,8 @@ pub(crate) const KINDS: [&str; 17] = [
     "topic",
     "affinity",
     "duplicate",
+    "duplicate_text",
+    "duplicate_page",
 ];
 
 fn wilson(k: f64, n: f64) -> (f64, f64) {
@@ -672,6 +674,18 @@ fn report(
         let mut ids = record_ids(kv, coll)?;
         ids.truncate(MAX_SCAN);
         r.insights.extend(super::duplicates::insights(kv, &ids)?);
+    }
+    if kind.is_none_or(|k| k == "duplicate_text") {
+        let mut ids = record_ids(kv, coll)?;
+        ids.truncate(MAX_SCAN);
+        r.insights
+            .extend(super::duplicates::text_insights(kv, coll, &ids)?);
+    }
+    if kind.is_none_or(|k| k == "duplicate_page") {
+        let mut ids = record_ids(kv, coll)?;
+        ids.truncate(MAX_SCAN);
+        r.insights
+            .extend(super::duplicates::page_insights(kv, coll, &ids)?);
     }
     Ok(r)
 }

@@ -20,6 +20,7 @@ serde_json.workspace = true
 tokio.workspace = true
 rustyline.workspace = true
 terminal_size.workspace = true
+unicode-normalization.workspace = true
 
 [lints]
 workspace = true

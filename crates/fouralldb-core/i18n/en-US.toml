@@ -1,5 +1,4 @@
 # 4alldb message catalog — en-US. Keys must match the other catalog (FR-65).
-
 "err.4QL-SYNTAX" = "Syntax error: {detail}."
 "hint.4QL-SYNTAX" = "Check the statement near the marked position. Type HELP for the syntax."
 "err.4QL-PARAM-MISSING" = "Parameter ${name} has no value."
@@ -319,7 +318,7 @@
 "srv.binaries_usage" = "Usage: 4alldbd binaries move --data-dir DIR [--config FILE]\nMoves the binaries kept in the data directory to the [binaries] store of the configuration (directory or object). The server must be stopped; run COMPACT afterwards to free the packs."
 "log.binaries_moved" = "Database {name}: {count} chunks ({size} bytes) moved."
 "log.compacted" = "Compacted {name}: {before} -> {after} bytes."
-"cli.usage" = "Usage: 4alldb [--host HOST] [--port N] [--user NAME] [--token TOKEN] [--tls] [--ca FILE] [--lang TAG] [--json] [--param NAME=JSON]... [--force] [-c STATEMENTS | --file SCRIPT]\n\nWithout -c or --file, 4alldb opens an interactive shell (type \\? inside it). In a terminal it asks for the user and the password when they are not given; FOURALLDB_USER, FOURALLDB_PASSWORD and FOURALLDB_TOKEN also work.\nExit codes: 0 ok, 1 statement error, 2 connection or usage error.\n\n4alldb ingest <folder> --collection NAME loads PDF, TXT and MD files, one record per page.\n4alldb search NAME \"query\" cites file and page."
+"cli.usage" = "4alldb is the command-line client of the 4alldb server: one record stores a JSON document (D), note vectors (V), a Cypher graph (G) and an optional binary (B).\n\nUsage:\n  4alldb [OPTION]... [-c STATEMENTS | --file SCRIPT]\n  4alldb ingest FOLDER --collection NAME [--mode MODE] [--limit N] [--dry-run] [--ocr] [--no-binary]\n  4alldb search NAME \"QUERY\" [--limit N]\n  4alldb verify BUNDLE --key FILE|BASE64\n\nGeneral options:\n  -c STATEMENTS          run statements, then exit\n  -f, --file=SCRIPT      run statements from a script file, then exit\n  -p, --param=NAME=JSON  bind a $name parameter (repeatable)\n      --force            apply updates and deletes without confirmation\n  -V, --version          output version information, then exit\n  -?, --help             show this help, then exit\n\nConnection options:\n      --host=HOST        server address (default: \"127.0.0.1\", or FOURALLDB_HOST)\n      --port=PORT        server port (default: \"16180\", or FOURALLDB_PORT)\n      --user=NAME        user name (or FOURALLDB_USER; asked when missing)\n      --token=TOKEN      access token (or FOURALLDB_TOKEN)\n      --tls              require TLS for a remote server\n      --ca=FILE          TLS certificate-authority file\n\nOutput options:\n      --json             print results as JSON instead of text\n      --lang=TAG         message language (default: \"en-US\")\n\nIngest options:\n      --mode=MODE        text extraction mode: none|ocr\n      --limit=N          stop after N records\n      --dry-run          inspect the folder without sending anything\n      --ocr              force OCR on scanned pages\n      --no-binary        do not send page images\n\nEnvironment:\n  FOURALLDB_HOST         server address, as --host\n  FOURALLDB_PORT         server port, as --port\n  FOURALLDB_USER         user name, as --user\n  FOURALLDB_PASSWORD     password for --user\n  FOURALLDB_TOKEN        access token, as --token\n\nExit codes: 0 ok, 1 statement error, 2 connection or usage error.\n\nWithout -c, --file or a subcommand, 4alldb opens an interactive shell (type \\? inside it); in a terminal it asks for the user and the password when they are not given. HELP or HELP <statement> shows 4QL syntax. 4alldb search NAME \"query\" cites file and page."
 "cli.password" = "Password: "
 "cli.welcome" = "Connected to 4alldb {version} at {address}. Type HELP; for help, \\q to quit."
 "cli.bye" = "Bye."
@@ -352,19 +351,16 @@
 "cli.use_missing" = "Collection {name} does not exist."
 "cli.unknown_meta" = "Unknown command {name}. Type \\? for the list."
 "cli.need_login" = "Start the client with --user NAME (it asks for the password) or --token TOKEN."
-
 "err.4QL-EXPECT-MISMATCH" = "Expected {expected} matching record(s) but found {matched}; nothing was changed. Run without EXPECT to see the matching count."
 "err.4QL-MAX-AFFECTED" = "{matched} record(s) match, above the {limit} limit; nothing was changed. Raise MAX to apply."
 "err.4QL-SCOPE-STREAM" = "BINARY STREAM is not allowed in a multi-collection {statement}."
 "summary.dry_run" = "Dry run: {count} record(s) matched. Nothing changed; add EXPECT to apply."
-
 "err.4QL-GRAPH-GENERATED" = "{count} record(s) had no GRAPH part: the generated graph was stored."
 "hint.4QL-GRAPH-GENERATED" = "Add a GRAPH part to say more (SET self:Label, MERGE, CREATE); the generated part then only complements it. NO AUTO turns it off."
 "err.4QL-GRAPH-NO-MATCH" = "{count} record(s): a MATCH in the graph found nothing, so its relationships were not created. Check the target nodes (labels and properties)."
 "err.VEC-STALE-MODEL" = "{collection}: {count} passage(s) use an older embedding model and were excluded from NOTE NEAR. Run REINDEX to rebuild."
 "err.GRF-FORBIDDEN" = "{detail}."
 "summary.graph_written" = "Graph write applied: {count} element(s)."
-
 "err.DB-NOT-FOUND" = "Database {name} does not exist."
 "hint.DB-NOT-FOUND" = "See the databases with SHOW DATABASES."
 "err.DB-EXISTS" = "Database {name} already exists."
@@ -384,7 +380,6 @@
 "summary.database_dropped" = "Database {name} dropped."
 "summary.granted" = "{user} now has role {role} in database {name}."
 "summary.revoked" = "{user} has the global role again in database {name}."
-
 "err.EXP-TARGET" = "Export target {name} exists and is not empty."
 "hint.EXP-TARGET" = "Choose a new or empty directory."
 "err.IMP-MANIFEST" = "No valid export bundle at {name}."
@@ -398,7 +393,6 @@
 "summary.exported" = "Exported {count} records to {name}."
 "summary.imported" = "Imported {count} records ({skipped} already present)."
 "summary.import_dry_run" = "Dry run: {count} records would be imported."
-
 "help.create_database" = "Creates a database with its own collections, graph and binaries."
 "help.drop_database" = "Deletes a database and its data; the name must be repeated after CONFIRM."
 "help.show_databases" = "Lists the databases of the server."
@@ -407,21 +401,15 @@
 "help.revoke" = "Removes a user's role in one database (the global role applies again)."
 "help.export" = "Writes a portable bundle of records, graph and binaries."
 "help.import" = "Re-inserts a bundle with new IDs; the old ID stays in META.origin.id."
-
 "err.ADM-BACKUP-BINARIES" = "Could not copy the binaries to {name}: {detail}"
 "hint.ADM-BACKUP-BINARIES" = "Use a directory path or an s3://, gs://, az:// URL the server can write to."
-
 "err.EXP-LINKS-DROPPED" = "{count} link(s) to records outside the exported subset were left out."
 "hint.EXP-LINKS-DROPPED" = "Export the related records too if you need those links."
-
 "err.4QL-GRAPH-REQUIRED" = "A MATCH required by REQUIRE MATCH found nothing; nothing was stored."
 "hint.4QL-GRAPH-REQUIRED" = "Check the target nodes (labels and properties), or drop REQUIRE MATCH to store the record with a warning."
-
 "help.show_slow" = "Lists the most recent slow statements (administrators)."
-
 "err.4QL-HINT-INDEX" = "{collection}: the filter on {path} scanned {count} records."
 "hint.4QL-HINT-INDEX" = "CREATE INDEX ON {collection} ({path}) would make it faster."
-
 "err.ADM-RESTORE-MISMATCH" = "Restored {what} does not match the backup manifest (expected {expected}, found {found})."
 "hint.ADM-RESTORE-MISMATCH" = "The backup is damaged or was edited; restore from another copy."
 "log.restore_verified" = "Verified: {count} records match the backup manifest."
@@ -432,83 +420,65 @@
 "cli.search_none" = "No page found."
 "cli.tool_missing" = "{tool} is not installed (poppler-utils provides pdftotext and pdftoppm; tesseract-ocr provides tesseract)."
 "cli.tool_failed" = "{tool} could not read the file."
-
 ["summary.kind.collections"]
 one = "Found 1 collection."
 other = "Found {count} collections."
-
 ["summary.kind.binaries"]
 one = "Found 1 binary."
 other = "Found {count} binaries."
-
 ["summary.kind.indexes"]
 one = "Found 1 index."
 other = "Found {count} indexes."
-
 ["summary.kind.nodes"]
 one = "Found 1 node."
 other = "Found {count} nodes."
-
 ["summary.kind.relationships"]
 one = "Found 1 relationship."
 other = "Found {count} relationships."
-
 ["summary.kind.passages"]
 one = "Found 1 passage."
 other = "Found {count} passages."
-
 ["summary.kind.chunks"]
 one = "Found 1 chunk."
 other = "Found {count} chunks."
-
 ["summary.found_multi"]
 zero = "No record found in {collection}."
 one = "1 record found in {collection}."
 other = "{count} records found in {collection}."
-
 ["summary.found"]
 zero = "No records found in {collection}."
 one = "Found 1 record in {collection}."
 other = "Found {count} records in {collection}."
-
 ["summary.inserted"]
 one = "Inserted 1 record into {collection}."
 other = "Inserted {count} records into {collection}."
-
 ["summary.updated"]
 zero = "No records updated in {collection}."
 one = "Updated 1 record in {collection}."
 other = "Updated {count} records in {collection}."
-
 ["summary.deleted"]
 zero = "No records deleted from {collection}."
 one = "Deleted 1 record from {collection}."
 other = "Deleted {count} records from {collection}."
-
 ["summary.got"]
 zero = "Record not found in {collection}."
 one = "Record found in {collection}."
 other = "Record found in {collection}."
-
 ["summary.collections"]
 zero = "No collections."
 one = "1 collection."
 other = "{count} collections."
-
 ["summary.indexes"]
 zero = "No indexes on {collection}."
 one = "1 index on {collection}."
 other = "{count} indexes on {collection}."
-
 ["summary.rows"]
 zero = "No rows."
 one = "1 row."
 other = "{count} rows."
-
 ["summary.users"]
 one = "1 user."
 other = "{count} users."
-
 ["summary.tokens"]
 zero = "No tokens."
 one = "1 token."

@@ -450,13 +450,87 @@ fn the_cli_speaks_en_us_unless_the_lang_flag_says_otherwise() {
             .unwrap())
     };
     let (en, pt) = (help(&["--help"]), help(&["--lang", "pt-BR", "--help"]));
+    // Por quê (2026-12-12): o solicitante pediu --help no estilo psql — cabeçalho do
+    // programa, bloco Usage, opções agrupadas em seções e descrições em coluna fixa.
     assert!(
-        en.starts_with("Usage: 4alldb") && pt.starts_with("Uso: 4alldb"),
+        en.starts_with("4alldb is the ") && pt.starts_with("O 4alldb é o "),
         "{en}{pt}"
     );
-    for flag in ["--json", "--lang", "--param", "-c"] {
+    assert!(
+        en.contains("\nUsage:\n  4alldb [OPTION]...") && pt.contains("\nUso:\n  4alldb ["),
+        "{en}{pt}"
+    );
+    for section in [
+        "General options:",
+        "Connection options:",
+        "Output options:",
+        "Ingest options:",
+        "Environment:",
+        "Exit codes:",
+    ] {
+        assert!(en.contains(section), "en: {section}");
+    }
+    for section in [
+        "Opções gerais:",
+        "Opções de conexão:",
+        "Opções de saída:",
+        "Opções de ingestão:",
+        "Ambiente:",
+        "Códigos de saída:",
+    ] {
+        assert!(pt.contains(section), "pt: {section}");
+    }
+    for flag in [
+        "--host",
+        "--port",
+        "--user",
+        "--token",
+        "--tls",
+        "--ca",
+        "--json",
+        "--lang",
+        "--param",
+        "--force",
+        "-c",
+        "--file",
+        "--version",
+        "--help",
+        "--collection",
+        "--mode",
+        "--limit",
+        "--dry-run",
+        "--ocr",
+        "--no-binary",
+        "verify",
+    ] {
         assert!(en.contains(flag) && pt.contains(flag), "{flag}");
     }
+    for env in [
+        "FOURALLDB_HOST",
+        "FOURALLDB_PORT",
+        "FOURALLDB_USER",
+        "FOURALLDB_PASSWORD",
+        "FOURALLDB_TOKEN",
+    ] {
+        assert!(en.contains(env) && pt.contains(env), "{env}");
+    }
+    // Every option line keeps the psql column: flag, two-space gap, then a description.
+    for text in [en.as_str(), pt.as_str()] {
+        for line in text
+            .lines()
+            .filter(|l| l.starts_with("  -") || l.starts_with("      -"))
+        {
+            let (flag, desc) = line
+                .trim_start()
+                .split_once("  ")
+                .unwrap_or_else(|| panic!("option line without description column: {line:?}"));
+            assert!(
+                !flag.is_empty() && !desc.trim().is_empty(),
+                "not aligned: {line:?}"
+            );
+        }
+    }
+    assert!(!en.contains('\u{1b}'));
     assert!(!en.contains('\u{1b}'));
     let s = Server::start(&[]);
     // Prompts only appear on a terminal, so `script` (util-linux) provides one.

@@ -53,6 +53,12 @@ pub struct Config {
     pub workers: usize,
     /// Page cache of the database file in MiB (a05).
     pub db_cache_mib: usize,
+    /// Storage layout: `file` or `segmented` (ADR-0047).
+    pub storage_layout: String,
+    /// Segment size in MiB for the segmented layout.
+    pub storage_segment_mib: u64,
+    /// Data directory of the default database when it differs from `data_dir`.
+    pub storage_path: Option<PathBuf>,
     /// Derived layer: `off`, `suggest` or `auto` (ADR-0040).
     pub derive: String,
     /// Evidence log: `enforce` or `off` (ADR-0034).
@@ -89,6 +95,9 @@ impl Default for Config {
             shutdown_grace_secs: 10,
             workers: 0,
             db_cache_mib: 128,
+            storage_layout: "file".into(),
+            storage_segment_mib: 64,
+            storage_path: None,
             derive: "suggest".into(),
             evidence: "enforce".into(),
             evidence_checkpoint_every: 256,
@@ -123,7 +132,7 @@ fn bad(key: &str, detail: impl Into<String>) -> ConfigError {
 }
 
 /// Recognized keys (TOML names; env is `FOURALLDB_` + upper case; flags are `--` + dashes).
-pub const KEYS: [&str; 34] = [
+pub const KEYS: [&str; 37] = [
     "bind",
     "port",
     "http_port",
@@ -150,6 +159,9 @@ pub const KEYS: [&str; 34] = [
     "derive",
     "evidence",
     "evidence_checkpoint_every",
+    "storage_layout",
+    "storage_segment_mib",
+    "storage_path",
     "binaries_store",
     "binaries_path",
     "binaries_url",
@@ -261,6 +273,16 @@ impl Config {
             "shutdown_grace_secs" => self.shutdown_grace_secs = num(key, v)?,
             "workers" => self.workers = num(key, v)?,
             "db_cache_mib" => self.db_cache_mib = num(key, v)?,
+            "storage_layout" => {
+                if !matches!(v, "file" | "segmented") {
+                    return Err(bad(key, "use file or segmented".to_owned()));
+                }
+                self.storage_layout = v.to_owned();
+            }
+            "storage_segment_mib" => self.storage_segment_mib = num(key, v)?,
+            "storage_path" => {
+                self.storage_path = (!v.is_empty()).then(|| PathBuf::from(v));
+            }
             "evidence" => {
                 if !matches!(v, "off" | "enforce") {
                     return Err(bad(key, "use off or enforce".to_owned()));
@@ -306,6 +328,9 @@ impl Config {
         }
         if !["text", "json"].contains(&self.log_format.as_str()) {
             return Err(bad("log_format", "use text or json"));
+        }
+        if self.storage_segment_mib == 0 {
+            return Err(bad("storage_segment_mib", "must be at least 1"));
         }
         if self.http_port == Some(self.port) && self.port != 0 {
             return Err(bad("http_port", "must differ from port"));
@@ -528,5 +553,32 @@ mod tests {
         );
         assert_eq!(p(None, None, true).as_deref(), Some("/etc/4alldb.conf"));
         assert_eq!(p(None, None, false), None);
+    }
+
+    // @id TEST-UNIT-cfg-110 @fr FR-127 @type UNIT
+    #[test]
+    fn storage_settings_accept_layout_segment_size_and_path_and_reject_bad_layouts() {
+        let table =
+            "[storage]\nlayout = \"segmented\"\nsegment_mib = 16\npath = \"/mnt/arquivos/x\"\n";
+        let c = Config::load(Some(table), &[], &[]).unwrap();
+        assert_eq!(c.storage_layout, "segmented");
+        assert_eq!(c.storage_segment_mib, 16);
+        assert_eq!(
+            c.storage_path.as_deref(),
+            Some(std::path::Path::new("/mnt/arquivos/x"))
+        );
+        assert!(c.validate().is_ok());
+        let err = Config::load(None, &kv(&[("storage_layout", "tape")]), &[]).unwrap_err();
+        assert_eq!(
+            (err.code, err.key.as_str()),
+            ("SRV-CONFIG", "storage_layout")
+        );
+        let zero = Config::load(None, &kv(&[("storage_segment_mib", "0")]), &[]).unwrap();
+        assert_eq!(zero.validate().unwrap_err().key, "storage_segment_mib");
+        let env = kv(&[("FOURALLDB_STORAGE_LAYOUT", "segmented")]);
+        assert_eq!(
+            Config::load(None, &[], &env).unwrap().storage_layout,
+            "segmented"
+        );
     }
 }

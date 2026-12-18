@@ -29,6 +29,12 @@ pub(crate) mod find_kinds;
 pub(crate) mod graph;
 pub mod hnsw;
 pub(crate) mod kv;
+pub mod segmented;
+mod storage;
+pub use storage::{
+    ConvertReport, StorageLayout, StorageProbe, StorageTolerance, convert_layout, probe_json,
+    probe_storage, store_bytes,
+};
 mod lexical;
 mod records;
 pub use admin::{check_password, hash_secret};
@@ -74,6 +80,8 @@ pub struct EngineConfig {
     pub extract_max_bytes: u64,
     /// Page cache of the database file in bytes (redb's own default is 1 GiB; a05).
     pub db_cache_bytes: usize,
+    /// Storage layout of this database directory (ADR-0047).
+    pub storage: StorageLayout,
     /// Backend for new binary chunks, already scoped to this database (ADR-0021).
     pub binaries: crate::blob::BinaryBackend,
     /// Name of this database (catalog, FR-85; export manifests and ID maps).
@@ -108,6 +116,7 @@ impl Default for EngineConfig {
             extract_timeout: Duration::from_secs(5),
             extract_max_bytes: 64 << 20,
             db_cache_bytes: 128 << 20,
+            storage: StorageLayout::File,
             binaries: crate::blob::BinaryBackend::Internal,
             database: "default".into(),
             supports: &[],
@@ -353,6 +362,8 @@ pub struct Engine {
     queries: std::sync::atomic::AtomicU64,
     slow_queries: std::sync::atomic::AtomicU64,
     slow_log: std::sync::Mutex<std::collections::VecDeque<(String, u64, String)>>,
+    storage_layout: StorageLayout,
+    storage_probe: std::sync::OnceLock<StorageProbe>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -432,10 +443,21 @@ impl Engine {
             Err(_) => std::fs::write(&format, format!("4alldb-format {FORMAT_VERSION}\n"))
                 .map_err(kv::storage)?,
         }
-        let db = redb::Builder::new()
-            .set_cache_size(cfg.db_cache_bytes)
-            .create(dir.join("db.redb"))
-            .map_err(kv::storage)?;
+        let storage_layout = storage::prepare_layout(dir, &cfg.storage)?;
+        let db = match &storage_layout {
+            StorageLayout::File => redb::Builder::new()
+                .set_cache_size(cfg.db_cache_bytes)
+                .create(dir.join("db.redb"))
+                .map_err(kv::storage)?,
+            StorageLayout::Segmented { segment_mib } => {
+                let backend =
+                    segmented::SegmentedBackend::open(&dir.join("db.redb.d"), *segment_mib)?;
+                redb::Builder::new()
+                    .set_cache_size(cfg.db_cache_bytes)
+                    .create_with_backend(backend)
+                    .map_err(kv::storage)?
+            }
+        };
         kv::create_all(&db)?;
         features::check(&db, &cfg)?;
         let mut blobs =
@@ -472,12 +494,34 @@ impl Engine {
             queries: std::sync::atomic::AtomicU64::new(0),
             slow_queries: std::sync::atomic::AtomicU64::new(0),
             slow_log: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            storage_layout,
+            storage_probe: std::sync::OnceLock::new(),
         })
     }
 
     /// Data directory.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Storage layout in use (file or segmented, ADR-0047).
+    pub fn storage_layout(&self) -> &StorageLayout {
+        &self.storage_layout
+    }
+
+    /// Records the startup tolerance probe (FR-127).
+    pub fn set_storage_probe(&self, probe: StorageProbe) {
+        let _ = self.storage_probe.set(probe);
+    }
+
+    /// Startup tolerance probe, when the server ran it.
+    pub fn storage_probe(&self) -> Option<&StorageProbe> {
+        self.storage_probe.get()
+    }
+
+    /// Bytes of the store files of this database.
+    pub fn storage_bytes(&self) -> u64 {
+        store_bytes(&self.dir, &self.storage_layout)
     }
 
     /// Embedding model in use.

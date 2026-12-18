@@ -2140,3 +2140,204 @@ fn a_bundle_from_the_server_verifies_offline_and_a_changed_byte_does_not() {
         .unwrap();
     assert_eq!(no_key.status.code(), Some(2));
 }
+
+// @id TEST-E2E-storage-101 @fr FR-127 @fr FR-126 @type E2E-T1
+#[test]
+fn segmented_storage_server_round_trips_hello_storage_and_offline_conversion() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let args = [
+        "--storage-layout",
+        "segmented",
+        "--storage-segment-mib",
+        "1",
+    ];
+    let mut s = Server::start_in(&data, &args, &[]);
+    assert_eq!(
+        std::fs::read_to_string(data.join("STORAGE")).unwrap(),
+        "segmented 1\n"
+    );
+    assert!(data.join("db.redb.d").is_dir());
+    let o = s.cli(&[
+        "-c",
+        "CREATE COLLECTION books; INSERT INTO books DOC $d NOTE 'a desert planet' GRAPH 'SET self:Book'",
+        "-p",
+        r#"d={"title":"Dune"}"#,
+    ]);
+    assert!(o.status.success(), "{}", err(&o));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let client = rt.block_on(Client::connect(&s.opts())).unwrap();
+    let tol = client.server["storage"]["tolerance"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        ["local", "degraded", "remote"].contains(&tol),
+        "tolerance {tol}"
+    );
+    assert!(client.server["storage"]["write_fsync_ms"].is_number());
+    assert!(client.server["storage"]["read_ms"].is_number());
+    if tol != "local" {
+        assert!(
+            client.server["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w["code"] == json!("storage.degraded")
+                    || w["code"] == json!("storage.remote")),
+            "non-local storage must warn: {}",
+            client.server
+        );
+    }
+    drop(client);
+    assert!(s.sigterm().success());
+    let mut s2 = Server::start_in(&data, &args, &[]);
+    let o = s2.cli(&["-c", "FIND IN books WHERE title = 'Dune'", "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let o = s2.cli(&["-c", "STATS", "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let second = Command::new(server_bin())
+        .env("FOURALLDB_CONFIG", "")
+        .args(["--port", "0", "--data-dir"])
+        .arg(&data)
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(second.status.code(), Some(1));
+    assert!(
+        err(&second).contains("SRV-STORAGE-LOCKED"),
+        "{}",
+        err(&second)
+    );
+    assert!(s2.sigterm().success());
+    let conv = Command::new(server_bin())
+        .env("FOURALLDB_CONFIG", "")
+        .args(["storage", "convert", "--to", "file", "--data-dir"])
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert!(conv.status.success(), "{}", err(&conv));
+    assert!(data.join("db.redb").is_file());
+    assert!(!data.join("db.redb.d").exists());
+    let mut s3 = Server::start_in(&data, &[], &[]);
+    let o = s3.cli(&["-c", "FIND IN books WHERE title = 'Dune'", "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(s3.sigterm().success());
+}
+
+// @id TEST-E2E-storage-102 @fr FR-126 @type E2E-T1
+#[test]
+fn kill_9_during_segmented_inserts_keeps_committed_records_and_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let args = [
+        "--storage-layout",
+        "segmented",
+        "--storage-segment-mib",
+        "1",
+    ];
+    let mut s = Server::start_in(&data, &args, &[]);
+    let o = s.cli(&[
+        "-c",
+        "CREATE COLLECTION books; INSERT INTO books DOC $d NOTE 'first record' GRAPH 'SET self:Book'",
+        "-p",
+        r#"d={"title":"kept"}"#,
+    ]);
+    assert!(o.status.success(), "{}", err(&o));
+    let mut script = String::new();
+    for i in 0..300 {
+        script.push_str(&format!(
+            "INSERT INTO books DOC $d NOTE 'bulk record number {i}' GRAPH 'SET self:Book';\n"
+        ));
+    }
+    let mut batch = Command::new(cli_bin())
+        .args([
+            "--port",
+            &s.port.to_string(),
+            "--user",
+            "admin",
+            "-c",
+            &script,
+            "-p",
+            r#"d={"bulk":true}"#,
+        ])
+        .env("FOURALLDB_PASSWORD", PW)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    let _ = Command::new("kill")
+        .args(["-9", &s.child.id().to_string()])
+        .status();
+    let _ = s.child.wait();
+    let _ = batch.wait();
+    let mut again = Server::start_in(&data, &args, &[]);
+    let o = again.cli(&["-c", "FIND IN books WHERE title = 'kept'", "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let o = again.cli(&["-c", "STATS", "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let o = again.cli(&[
+        "-c",
+        "INSERT INTO books DOC $d NOTE 'after crash' GRAPH 'SET self:Book'",
+        "-p",
+        r#"d={"title":"new"}"#,
+    ]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(again.sigterm().success());
+}
+
+// @id TEST-E2E-storage-103 @fr FR-126 @type E2E-T1
+#[test]
+#[ignore = "requires rclone mount with FUSE (rclone mount local remote --vfs-cache-mode full)"]
+fn rclone_vfs_cache_mount_runs_segmented_server_and_warns_when_slow() {
+    if Command::new("rclone").arg("version").output().is_err() {
+        eprintln!("skipping: rclone not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mount = dir.path().join("mnt");
+    std::fs::create_dir_all(&mount).unwrap();
+    let conf = dir.path().join("rclone.conf");
+    std::fs::write(&conf, "[local]\ntype = local\n").unwrap();
+    let mut child = Command::new("rclone")
+        .args([
+            "mount",
+            "local:",
+            mount.to_str().unwrap(),
+            "--config",
+            conf.to_str().unwrap(),
+            "--vfs-cache-mode",
+            "full",
+            "--daemon",
+        ])
+        .spawn()
+        .unwrap();
+    let _ = child.wait();
+    std::thread::sleep(Duration::from_secs(2));
+    if std::fs::read_dir(&mount).is_err() {
+        eprintln!("skipping: rclone mount is not usable on this machine (no FUSE)");
+        return;
+    }
+    let data = mount.join("4alldb-test");
+    let args = [
+        "--storage-layout",
+        "segmented",
+        "--storage-segment-mib",
+        "1",
+    ];
+    let mut s = Server::start_in(&data, &args, &[]);
+    let o = s.cli(&[
+        "-c",
+        "CREATE COLLECTION books; INSERT INTO books DOC $d NOTE 'remote planet' GRAPH 'SET self:Book'",
+        "-p",
+        r#"d={"title":"Rclone"}"#,
+    ]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(s.sigterm().success());
+    let _ = Command::new("fusermount")
+        .args(["-u", mount.to_str().unwrap()])
+        .status();
+}

@@ -417,6 +417,26 @@ fn shell(
             ]
         )
     );
+    if let Some(tol) = c.server["storage"]["tolerance"].as_str()
+        && tol != "local"
+    {
+        let write_ms = c.server["storage"]["write_fsync_ms"]
+            .as_f64()
+            .unwrap_or(0.0);
+        let read_ms = c.server["storage"]["read_ms"].as_f64().unwrap_or(0.0);
+        println!(
+            "{}",
+            t(
+                lang,
+                "cli.storage_warning",
+                &[
+                    ("tolerance", tol.into()),
+                    ("write_ms", format!("{write_ms:.2}")),
+                    ("read_ms", format!("{read_ms:.2}")),
+                ]
+            )
+        );
+    }
     let mut buffer = String::new();
     // A command printed something: leave one blank line before the next prompt (text mode only).
     let mut gap = false;

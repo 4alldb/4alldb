@@ -359,6 +359,7 @@ fn server_info(state: &State, user: &str, role: Role) -> Reply {
             "role": role.as_str(),
             "database": DEFAULT_DATABASE,
             "capabilities": state.capabilities,
+            "storage": storage_json(state),
             "limits": {
                 "max_statement_bytes": c.max_statement_bytes,
                 "max_request_bytes": MAX_REQUEST_BYTES,
@@ -368,6 +369,17 @@ fn server_info(state: &State, user: &str, role: Role) -> Reply {
             },
         }),
     )
+}
+
+fn storage_json(state: &State) -> Value {
+    match state.dbs.default_engine().storage_probe() {
+        Some(p) => json!({
+            "tolerance": p.tolerance.as_str(),
+            "write_fsync_ms": p.write_fsync_ms,
+            "read_ms": p.read_ms,
+        }),
+        None => json!({"tolerance": "local"}),
+    }
 }
 
 /// The next piece of a request body, or `None` at its end.

@@ -19,3 +19,13 @@ Machine: Intel Core i5-7200U (2 cores / 4 threads, 2.5 GHz), 19 GiB RAM, **rotat
 
 ## Search quality (vision §10.2)
 recall@5 = 0.891, MRR = 0.823 on 40 notes / 46 queries in en-US and pt-BR (ADR-0005). HNSW recall@10 ≥ 0.95 against exact search (TEST-INT-find-045).
+
+## Storage layouts: file vs segmented (ADR-0047, FR-127)
+Machine as above (rotational SATA disk, fsync ≈ 99 ms), debug test build, core engine directly (no TCP), 300 single-record inserts and 300 GETs by ID per layout (`TEST-PERF-storage-120`, `crates/fouralldb-core/tests/engine_storage.rs`):
+
+| Layout | inserts/s (single, durable) | GET p50 | GET p99 |
+|---|---|---|---|
+| `file` (`db.redb`) | **4.6/s** | 0.0618 ms | 0.3962 ms |
+| `segmented` (64 MiB segments, `db.redb.d/`) | **3.7/s** | 0.0639 ms | 0.6513 ms |
+
+The segment directory adds one manifest write + directory fsync per commit and one file lookup per segment boundary, so it is ~20% slower on this disk while keeping GET under 1 ms. The rclone case (`TEST-E2E-storage-103`, ignored by default) mounts a local remote with `--vfs-cache-mode full`; when FUSE is unavailable the test skips. In rclone VFS, fsync only guarantees the local cache: uploads are asynchronous and a machine crash can lose commits not yet uploaded (the warning text shown by the server/CLI).

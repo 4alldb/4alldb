@@ -161,6 +161,12 @@ pub async fn start_edition(
         max_result_rows: cfg.max_result_rows,
         max_affected: cfg.max_affected,
         db_cache_bytes: cfg.db_cache_mib << 20,
+        storage: match cfg.storage_layout.as_str() {
+            "segmented" => fouralldb_core::engine::StorageLayout::Segmented {
+                segment_mib: cfg.storage_segment_mib,
+            },
+            _ => fouralldb_core::engine::StorageLayout::File,
+        },
         evidence: match cfg.evidence.as_str() {
             "off" => fouralldb_core::engine::EvidenceMode::Off,
             _ => fouralldb_core::engine::EvidenceMode::Enforce,
@@ -176,12 +182,34 @@ pub async fn start_edition(
     edition.engine_config(&cfg, &mut ecfg).map_err(invalid)?;
     // Startup only: nothing else runs on this runtime yet, so a plain scoped thread is enough
     // (it also works on a current-thread runtime, unlike `block_in_place`).
+    let data_dir = cfg
+        .storage_path
+        .clone()
+        .unwrap_or_else(|| cfg.data_dir.clone());
     let dbs: Arc<dyn Host> = std::thread::scope(|sc| {
-        sc.spawn(|| edition.open(&cfg.data_dir, ecfg))
+        sc.spawn(|| edition.open(&data_dir, ecfg))
             .join()
             .unwrap_or_else(|p| std::panic::resume_unwind(p))
     })?;
     let engine = dbs.default_engine().clone();
+    let probe = fouralldb_core::engine::probe_storage(engine.dir());
+    if let Some(warn) = probe.warning {
+        let key = if warn == "storage.remote" {
+            "storage.remote"
+        } else {
+            "storage.degraded"
+        };
+        let msg = log_msg(
+            &cfg,
+            key,
+            &[
+                ("write_ms", format!("{:.2}", probe.write_fsync_ms)),
+                ("read_ms", format!("{:.2}", probe.read_ms)),
+            ],
+        );
+        tracing::warn!(target: "4alldbd", "{}", msg);
+    }
+    engine.set_storage_probe(probe);
     if engine.user_count()? == 0 {
         match bootstrap {
             Some((u, p)) => {
@@ -753,7 +781,27 @@ async fn connection(
                     .hello_database
                     .clone()
                     .unwrap_or_else(|| DEFAULT_DATABASE.into());
-                let ack = json!({"protocol": PROTOCOL_VERSION, "server": env!("CARGO_PKG_VERSION"), "edition": c.edition, "language": c.lang(None).tag(), "auth": ["password", "token"], "database": database, "warnings": warnings});
+                let mut storage = json!({"tolerance": "local"});
+                if let Some(p) = c.engine.storage_probe() {
+                    storage = fouralldb_core::engine::probe_json(Some(p));
+                    if let Some(code) = p.warning {
+                        let key = if code == "storage.remote" {
+                            "storage.remote"
+                        } else {
+                            "storage.degraded"
+                        };
+                        let msg = fouralldb_core::i18n::t(
+                            c.lang(None),
+                            key,
+                            &[
+                                ("write_ms", format!("{:.2}", p.write_fsync_ms)),
+                                ("read_ms", format!("{:.2}", p.read_ms)),
+                            ],
+                        );
+                        warnings.push(json!({"code": code, "message": msg}));
+                    }
+                }
+                let ack = json!({"protocol": PROTOCOL_VERSION, "server": env!("CARGO_PKG_VERSION"), "edition": c.edition, "language": c.lang(None).tag(), "auth": ["password", "token"], "database": database, "storage": storage, "warnings": warnings});
                 c.send(Kind::HelloAck, 0, &ack).await;
             }
             (Kind::Hello, true, _) => {

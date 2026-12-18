@@ -699,10 +699,7 @@ fn stats(ctx: &Ctx<'_>) -> Result<Outcome, DbError> {
             e.slow_queries.load(std::sync::atomic::Ordering::Relaxed),
         )
         .count("uptime_seconds", e.started.elapsed().as_secs())
-        .count(
-            "db_file_bytes",
-            std::fs::metadata(e.dir.join("db.redb")).map_or(0, |m| m.len()),
-        )
+        .count("db_file_bytes", e.storage_bytes())
         .count("flushes", e.flush_count())
         .count("rss_bytes", resident_bytes());
     out.extra.insert(
@@ -711,6 +708,19 @@ fn stats(ctx: &Ctx<'_>) -> Result<Outcome, DbError> {
     );
     out.extra
         .insert("format_version".into(), json!(super::FORMAT_VERSION));
+    let mut storage = json!({
+        "layout": e.storage_layout().name(),
+        "tolerance": "local",
+    });
+    if let Some(p) = e.storage_probe() {
+        storage["tolerance"] = json!(p.tolerance.as_str());
+        storage["write_fsync_ms"] = json!(p.write_fsync_ms);
+        storage["read_ms"] = json!(p.read_ms);
+        if let Some(w) = p.warning {
+            storage["warning"] = json!(w);
+        }
+    }
+    out.extra.insert("storage".into(), storage);
     let data: Vec<Value> = out
         .counts
         .iter()

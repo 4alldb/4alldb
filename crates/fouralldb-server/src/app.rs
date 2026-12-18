@@ -231,6 +231,88 @@ fn transfer(kind: &str, args: &[String], lang: Lang, edition: &dyn Edition) -> E
     }
 }
 
+fn storage_cmd(args: &[String], lang: Lang) -> ExitCode {
+    if args.first().map(String::as_str) != Some("convert") {
+        eprintln!("{}", t(lang, "srv.storage_usage", &[]));
+        return ExitCode::from(2);
+    }
+    let mut to: Option<String> = None;
+    let mut dir: Option<String> = None;
+    let mut segment_mib = fouralldb_core::engine::StorageLayout::DEFAULT_SEGMENT_MIB;
+    let mut i = 1;
+    while i < args.len() {
+        let (name, inline) = match args[i].split_once('=') {
+            Some((n, v)) => (n.to_owned(), Some(v.to_owned())),
+            None => (args[i].clone(), None),
+        };
+        let value = match inline {
+            Some(v) => Some(v),
+            None => {
+                i += 1;
+                args.get(i).cloned()
+            }
+        };
+        match name.as_str() {
+            "--to" => to = value,
+            "--data-dir" => dir = value,
+            "--segment-mib" => {
+                let Some(v) = value else {
+                    eprintln!("{}", t(lang, "srv.storage_usage", &[]));
+                    return ExitCode::from(2);
+                };
+                match v.parse::<u64>() {
+                    Ok(n) if n > 0 => segment_mib = n,
+                    _ => {
+                        return fail(
+                            lang,
+                            "SRV-CONFIG",
+                            &[(
+                                "detail".into(),
+                                format!("--segment-mib {v}: use a number above 0"),
+                            )],
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let (Some(to), Some(dir)) = (to, dir) else {
+        eprintln!("{}", t(lang, "srv.storage_usage", &[]));
+        return ExitCode::from(2);
+    };
+    let layout = match to.as_str() {
+        "segmented" => fouralldb_core::engine::StorageLayout::Segmented { segment_mib },
+        "file" => fouralldb_core::engine::StorageLayout::File,
+        _ => {
+            eprintln!("{}", t(lang, "srv.storage_usage", &[]));
+            return ExitCode::from(2);
+        }
+    };
+    match fouralldb_core::engine::convert_layout(std::path::Path::new(&dir), &layout) {
+        Ok(r) => {
+            println!(
+                "{}",
+                t(
+                    lang,
+                    "log.storage_converted",
+                    &[
+                        ("name", dir),
+                        ("from", r.from.name().into()),
+                        ("to", r.to.name().into()),
+                        ("records", r.records.to_string()),
+                        ("bytes", r.bytes.to_string()),
+                        ("resumed", r.resumed.to_string()),
+                    ]
+                )
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(lang, &e.code, &e.args),
+    }
+}
+
 /// Runs `4alldbd` with the given edition.
 pub fn run(edition: &dyn Edition) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -244,6 +326,7 @@ pub fn run(edition: &dyn Edition) -> ExitCode {
             println!("4alldbd {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
+        Some("storage") => return storage_cmd(&args[1..], lang),
         Some("restore") => return restore(&args[1..], lang),
         Some("compact") => return compact(&args[1..], lang),
         Some(k @ ("export" | "import")) => return transfer(k, &args[1..], lang, edition),

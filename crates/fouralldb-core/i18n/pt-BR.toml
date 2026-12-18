@@ -536,3 +536,6 @@ other = "{count} tokens."
 "log.storage_converted" = "Convertido {name} de {from} para {to}: {records} registro(s), {bytes} bytes verificados (retomado: {resumed})."
 "srv.storage_usage" = "Uso: 4alldbd storage convert --to segmented|file --data-dir DIR [--segment-mib N] (o servidor precisa estar parado)"
 "cli.storage_warning" = "Aviso de armazenamento: {tolerance} (gravação+fsync {write_ms} ms, leitura aleatória {read_ms} ms)."
+
+"cli.codebase_usage" = "Uso: 4alldb ingest --codebase REPO [--database NOME] [--full] [--since REV] [--dry-run] [--json]"
+"cli.codebase_done" = "Codebase {project}: {files} arquivo(s), {symbols} símbolo(s), {deps} dependência(s), {commits} commit(s) novo(s), {docs} doc(s), {findings} achado(s) indexados em {head}."

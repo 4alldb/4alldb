@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `4alldb`: command-line client (OR-08, UC-14): interactive shell, one-shot `-c`, JSON output.
 
+mod codebase;
 mod database;
 mod ingest;
 mod param;
@@ -110,6 +111,22 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                 if let Some((_, req)) = a.sub.as_mut() {
                     let v = argv[i].split_once('=').map(|x| x.1).unwrap_or_default();
                     req.dedup = ingest::Dedup::parse(v)?;
+                }
+            }
+            "--codebase" | "--since" if a.sub.is_some() => {
+                let flag = argv[i].clone();
+                let value = next(&mut i, &flag)?;
+                if let Some((_, req)) = a.sub.as_mut() {
+                    if flag == "--codebase" {
+                        req.codebase = Some(value);
+                    } else {
+                        req.since = Some(value);
+                    }
+                }
+            }
+            "--full" if a.sub.is_some() => {
+                if let Some((_, req)) = a.sub.as_mut() {
+                    req.full = true;
                 }
             }
             "--dry-run" | "--ocr" | "--no-binary" | "--strict" | "--repair" | "--legacy"
@@ -856,8 +873,15 @@ fn main() -> ExitCode {
     if let Some((kind, mut req)) = a.sub.take() {
         req.json = a.json;
         req.quiet = a.quiet;
+        req.database = a.database.clone();
         let code = match kind {
-            Subcommand::Ingest => ingest::ingest(&rt, &mut client, lang, &req),
+            Subcommand::Ingest => {
+                if req.codebase.is_some() {
+                    codebase::ingest_codebase(&rt, &mut client, lang, &req)
+                } else {
+                    ingest::ingest(&rt, &mut client, lang, &req)
+                }
+            }
             Subcommand::Search => ingest::search(&rt, &mut client, lang, &req),
         };
         return ExitCode::from(code);

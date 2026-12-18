@@ -164,7 +164,9 @@ fn bench_layout(label: &str, cfg: EngineConfig) -> (f64, f64, f64) {
     let engine = Engine::open(dir.path(), cfg).unwrap();
     let mut session = Session::admin();
     let create = fouralldb_core::fql::parse("CREATE COLLECTION books").unwrap();
-    engine.execute(&create, &mut session, &Params::new(), None).unwrap();
+    engine
+        .execute(&create, &mut session, &Params::new(), None)
+        .unwrap();
     let insert = fouralldb_core::fql::parse(
         "INSERT INTO books DOC $d NOTE 'a desert planet with spice and sandworms' GRAPH 'SET self:Book'",
     )
@@ -174,8 +176,13 @@ fn bench_layout(label: &str, cfg: EngineConfig) -> (f64, f64, f64) {
     let t0 = Instant::now();
     for i in 0..n {
         let mut params = Params::new();
-        params.insert("d".into(), json!({"title": format!("Book {i}"), "year": 1965 + i as i64 % 60}));
-        let out = engine.execute(&insert, &mut session, &params, None).unwrap();
+        params.insert(
+            "d".into(),
+            json!({"title": format!("Book {i}"), "year": 1965 + i as i64 % 60}),
+        );
+        let out = engine
+            .execute(&insert, &mut session, &params, None)
+            .unwrap();
         ids.push(out.ids[0].clone());
     }
     let insert_s = t0.elapsed().as_secs_f64();
@@ -183,7 +190,9 @@ fn bench_layout(label: &str, cfg: EngineConfig) -> (f64, f64, f64) {
     for id in &ids {
         let q = fouralldb_core::fql::parse(&format!("GET FROM books ID '{id}'")).unwrap();
         let t = Instant::now();
-        let out = engine.execute(&q, &mut session, &Params::new(), None).unwrap();
+        let out = engine
+            .execute(&q, &mut session, &Params::new(), None)
+            .unwrap();
         assert!(!out.ids.is_empty());
         lat.push(t.elapsed().as_secs_f64() * 1000.0);
     }
@@ -191,7 +200,9 @@ fn bench_layout(label: &str, cfg: EngineConfig) -> (f64, f64, f64) {
     let p50 = lat[lat.len() / 2];
     let p99 = lat[(lat.len() * 99) / 100];
     let per_s = n as f64 / insert_s;
-    println!("BENCH layout={label} inserts_per_s={per_s:.1} get_p50_ms={p50:.4} get_p99_ms={p99:.4}");
+    println!(
+        "BENCH layout={label} inserts_per_s={per_s:.1} get_p50_ms={p50:.4} get_p99_ms={p99:.4}"
+    );
     (per_s, p50, p99)
 }
 
@@ -199,7 +210,13 @@ fn bench_layout(label: &str, cfg: EngineConfig) -> (f64, f64, f64) {
 #[test]
 #[ignore = "benchmark; run with --ignored --nocapture"]
 fn storage_layout_insert_and_get_benchmark() {
-    let (f_i, _, f_p99) = bench_layout("file", EngineConfig { workers: 2, ..EngineConfig::default() });
+    let (f_i, _, f_p99) = bench_layout(
+        "file",
+        EngineConfig {
+            workers: 2,
+            ..EngineConfig::default()
+        },
+    );
     let (s_i, _, s_p99) = bench_layout("segmented", seg_cfg(64));
     assert!(f_i > 0.0 && s_i > 0.0 && f_p99 >= 0.0 && s_p99 >= 0.0);
 }

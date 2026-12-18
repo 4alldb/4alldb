@@ -48,6 +48,15 @@ tar = "0.4"
 proptest = "1"
 tempfile = "3"
 rcgen = "0.14"
+# Codebase ingest (ADR-0049): symbols with tree-sitter and git history with gix.
+tree-sitter = "0.27"
+tree-sitter-rust = "0.24"
+tree-sitter-python = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-go = "0.25"
+tree-sitter-java = "0.23"
+gix = { version = "0.90", default-features = false, features = ["blob-diff", "revision", "index", "sha1"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

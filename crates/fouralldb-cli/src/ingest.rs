@@ -96,6 +96,14 @@ pub(crate) struct Request {
     /// The folder of `ingest`; the collection and the query of `search`.
     pub positional: Vec<String>,
     pub json: bool,
+    /// `--codebase <repo>`: structured codebase ingest (ADR-0049).
+    pub codebase: Option<String>,
+    /// `--full`: reindex every file instead of only the delta.
+    pub full: bool,
+    /// `--since <rev>`: base revision for the delta.
+    pub since: Option<String>,
+    /// Selected database (enterprise); None uses the prefixed collections in default.
+    pub database: Option<String>,
 }
 
 #[derive(Debug)]

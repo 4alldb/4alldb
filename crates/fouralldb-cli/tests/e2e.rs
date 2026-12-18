@@ -2341,3 +2341,265 @@ fn rclone_vfs_cache_mount_runs_segmented_server_and_warns_when_slow() {
         .args(["-u", mount.to_str().unwrap()])
         .status();
 }
+
+fn git_commit(repo: &Path, msg: &str) {
+    let o = Command::new("git")
+        .current_dir(repo)
+        .args([
+            "-c",
+            "user.name=Alice Example",
+            "-c",
+            "user.email=alice@example.com",
+            "commit",
+            "-q",
+            "-m",
+            msg,
+        ])
+        .env("GIT_AUTHOR_NAME", "Alice Example")
+        .env("GIT_AUTHOR_EMAIL", "alice@example.com")
+        .env("GIT_COMMITTER_NAME", "Alice Example")
+        .env("GIT_COMMITTER_EMAIL", "alice@example.com")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git commit: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+fn git_run(repo: &Path, args: &[&str]) {
+    let o = Command::new("git")
+        .current_dir(repo)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+fn codebase_fixture(repo: &Path) {
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::create_dir_all(repo.join("docs")).unwrap();
+    std::fs::create_dir_all(repo.join("assets")).unwrap();
+    std::fs::write(
+        repo.join("src/lib.rs"),
+        "use std::fs;\n// TODO: improve helper\npub fn helper() -> usize { 1 }\npub fn main_entry() { helper(); if true {} }\npub struct Book { pub title: String }\nconst PASSWORD: &str = \"super-secret-value-123\";\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("app.py"),
+        "class Base:\n    pass\nclass Child(Base):\n    def run(self):\n        return helper()\n# FIXME: later\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("web.ts"),
+        "export function render(x: string): string { return x; }\nexport function main() { return render('ok'); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"sample_repo\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("Cargo.lock"),
+        "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n[[package]]\nname = \"itoa\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("README.md"),
+        "---\ntitle: Fixture\n---\n# Fixture\nMentions FR-010, NFR-02 and ADR-0049 about helper.\n## Install\n[local](docs/x.md) and [web](https://example.com)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("docs/x.md"),
+        "# Extra doc\nSee main_entry and FR-011.\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join(".gitignore"), "ignored.txt\n").unwrap();
+    std::fs::write(repo.join("assets/logo.bin"), [0u8, 1, 2, 3, 255, 0, 7]).unwrap();
+    std::fs::write(repo.join("ignored.txt"), "not versioned TODO\n").unwrap();
+    git_run(repo, &["init", "-q"]);
+    git_run(repo, &["add", "."]);
+    git_commit(repo, "feat: initial import");
+    git_run(repo, &["tag", "v1.0"]);
+    git_run(repo, &["branch", "feature/one"]);
+    std::fs::write(
+        repo.join("src/lib.rs"),
+        "use std::fs;\n// TODO: improve helper\npub fn helper() -> usize { 1 }\npub fn second() { helper(); }\npub fn main_entry() { helper(); if true {} }\npub struct Book { pub title: String }\nconst PASSWORD: &str = \"super-secret-value-123\";\n",
+    )
+    .unwrap();
+    git_run(repo, &["add", "src/lib.rs"]);
+    git_commit(repo, "feat: add second");
+    std::fs::write(
+        repo.join("app.py"),
+        "class Base:\n    pass\nclass Child(Base):\n    def other(self):\n        return helper()\n# FIXME: later\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("README.md"),
+        "---\ntitle: Fixture\n---\n# Fixture\nMentions FR-010, NFR-02 and ADR-0049 about helper and second.\n## Install\n[local](docs/x.md) and [web](https://example.com)\n",
+    )
+    .unwrap();
+    git_run(repo, &["add", "."]);
+    git_commit(repo, "docs: mention second");
+    std::fs::write(repo.join("src/extra.rs"), "pub fn extra() {}\n").unwrap();
+    git_run(repo, &["add", "src/extra.rs"]);
+    git_commit(repo, "feat: extra");
+}
+
+fn codebase_query(rt: &tokio::runtime::Runtime, c: &mut Client, stmt: &str) -> Vec<Value> {
+    rt.block_on(c.query(stmt, json!({}), &QueryOptions::default()))
+        .unwrap()
+        .rows
+}
+
+// @id TEST-E2E-codebase-201 @fr FR-130 @fr FR-131 @fr FR-132 @type E2E-T1
+#[test]
+fn codebase_ingest_indexes_graph_is_incremental_idempotent_and_never_leaks_secrets_or_authors() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("sample_repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    codebase_fixture(&repo);
+    let mut s = Server::start_in(&dir.path().join("data"), &[], &[]);
+    let path = repo.to_str().unwrap();
+    let o = s.cli(&["ingest", "--codebase", path, "--json"]);
+    assert!(o.status.success(), "stdout {} stderr {}", out(&o), err(&o));
+    let report: Value = serde_json::from_str(out(&o).lines().last().unwrap()).unwrap();
+    assert_eq!(report["project"], json!("sample_repo"));
+    assert!(report["collections"]["files"].as_u64().unwrap() >= 8);
+    assert!(report["collections"]["symbols"].as_u64().unwrap() >= 5);
+    assert_eq!(report["collections"]["commits"], json!(4));
+    assert!(report["collections"]["docs"].as_u64().unwrap() >= 2);
+    assert!(report["collections"]["findings"].as_u64().unwrap() >= 2);
+    assert!(report["collections"]["deps"].as_u64().unwrap() >= 2);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut c = rt.block_on(Client::connect(&s.opts())).unwrap();
+    let rows = codebase_query(
+        &rt,
+        &mut c,
+        "FIND IN sample_repo_files WHERE path = 'ignored.txt'",
+    );
+    assert!(rows.is_empty());
+    let commits = codebase_query(&rt, &mut c, "FIND IN sample_repo_commits RETURN DOC, NOTE");
+    assert_eq!(commits.len(), 4);
+    let dump = format!("{commits:?}");
+    assert!(!dump.contains("Alice"));
+    assert!(!dump.contains("alice@example.com"));
+    assert!(
+        commits
+            .iter()
+            .all(|r| r["DOC"]["author"].as_str().is_some_and(|a| a.len() == 16))
+    );
+    let findings = codebase_query(&rt, &mut c, "FIND IN sample_repo_findings");
+    let fdump = format!("{findings:?}");
+    assert!(fdump.contains("secret"));
+    assert!(fdump.contains("todo"));
+    assert!(!fdump.contains("super-secret-value-123"));
+    let docs = codebase_query(&rt, &mut c, "FIND IN sample_repo_docs RETURN DOC, NOTE");
+    assert!(!format!("{docs:?}").contains("super-secret-value-123"));
+    assert!(
+        !s.log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("super-secret-value-123"))
+    );
+    let sec = codebase_query(&rt, &mut c, "SHOW SECRETS ON sample_repo_repo");
+    let sdump = format!("{sec:?}");
+    assert!(
+        sdump.contains("author_key") && sdump.contains("author_salt"),
+        "{sdump}"
+    );
+    let edges = codebase_query(
+        &rt,
+        &mut c,
+        "CYPHER 'MATCH (a)-[r:CALLS]->(b) RETURN count(r) AS n'",
+    );
+    assert!(
+        edges.first().and_then(|r| r["n"].as_u64()).unwrap_or(0) >= 1,
+        "{edges:?}"
+    );
+    let edges = codebase_query(
+        &rt,
+        &mut c,
+        "CYPHER 'MATCH (f:File)-[:DEFINES]->(s:Symbol) RETURN count(s) AS n'",
+    );
+    assert!(
+        edges.first().and_then(|r| r["n"].as_u64()).unwrap_or(0) >= 1,
+        "{edges:?}"
+    );
+    let o = s.cli(&["ingest", "--codebase", path, "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let report2: Value = serde_json::from_str(out(&o).lines().last().unwrap()).unwrap();
+    for key in [
+        "repo", "files", "symbols", "deps", "commits", "docs", "findings",
+    ] {
+        assert_eq!(
+            report2["collections"][key], report["collections"][key],
+            "{key}"
+        );
+    }
+    assert_eq!(report2["collections"]["states"], json!(2));
+    assert_eq!(report2["indexed"]["files"], json!(0));
+    assert_eq!(report2["indexed"]["symbols"], json!(0));
+    assert_eq!(report2["indexed"]["commits"], json!(0));
+    let commits = codebase_query(&rt, &mut c, "FIND IN sample_repo_commits");
+    assert_eq!(commits.len(), 4);
+    std::fs::write(
+        repo.join("src/lib.rs"),
+        "use std::fs;\n// TODO: improve helper\npub fn helper() -> usize { 1 }\npub fn second() { helper(); }\npub fn third() { second(); }\npub fn main_entry() { helper(); if true {} }\npub struct Book { pub title: String }\n",
+    )
+    .unwrap();
+    git_run(&repo, &["add", "src/lib.rs"]);
+    git_commit(&repo, "feat: third");
+    let o = s.cli(&["ingest", "--codebase", path, "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let report3: Value = serde_json::from_str(out(&o).lines().last().unwrap()).unwrap();
+    assert_eq!(report3["changed"], json!(1));
+    assert_eq!(report3["indexed"]["commits"], json!(1));
+    assert_eq!(report3["collections"]["commits"], json!(5));
+    let commits = codebase_query(&rt, &mut c, "FIND IN sample_repo_commits");
+    assert_eq!(commits.len(), 5);
+    let files = codebase_query(&rt, &mut c, "FIND IN sample_repo_files");
+    assert_eq!(
+        files.len() as u64,
+        report["collections"]["files"].as_u64().unwrap()
+    );
+    std::fs::remove_file(repo.join("app.py")).unwrap();
+    git_run(&repo, &["rm", "-q", "app.py"]);
+    git_commit(&repo, "chore: remove app.py");
+    let o = s.cli(&["ingest", "--codebase", path, "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let rows = codebase_query(
+        &rt,
+        &mut c,
+        "FIND IN sample_repo_files WHERE path = 'app.py'",
+    );
+    assert!(rows.is_empty());
+    let rows = codebase_query(
+        &rt,
+        &mut c,
+        "FIND IN sample_repo_symbols WHERE path = 'app.py'",
+    );
+    assert!(rows.is_empty());
+    let before = codebase_query(&rt, &mut c, "FIND IN sample_repo_states").len();
+    let o = s.cli(&["ingest", "--codebase", path, "--dry-run", "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let dry: Value = serde_json::from_str(out(&o).lines().last().unwrap()).unwrap();
+    assert_eq!(dry["dry_run"], json!(true));
+    let after = codebase_query(&rt, &mut c, "FIND IN sample_repo_states").len();
+    assert_eq!(before, after);
+    assert!(s.sigterm().success());
+}

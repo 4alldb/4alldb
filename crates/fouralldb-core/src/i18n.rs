@@ -221,6 +221,46 @@ mod tests {
         }
     }
 
+    // @id TEST-UNIT-i18n-072 @fr FR-63 @type UNIT
+    #[test]
+    fn storage_codebase_and_cli_keys_are_root_entries_in_both_languages() {
+        let required = [
+            "err.SRV-STORAGE-LOCKED",
+            "hint.SRV-STORAGE-LOCKED",
+            "err.SRV-STORAGE-MANIFEST",
+            "hint.SRV-STORAGE-MANIFEST",
+            "err.SRV-STORAGE-LAYOUT",
+            "hint.SRV-STORAGE-LAYOUT",
+            "err.SRV-STORAGE-CONVERT",
+            "hint.SRV-STORAGE-CONVERT",
+            "storage.degraded",
+            "storage.remote",
+            "log.storage_converted",
+            "srv.storage_usage",
+            "cli.storage_warning",
+            "cli.codebase_usage",
+            "cli.codebase_done",
+            "cli.version_flag",
+        ];
+        for lang in Lang::ALL {
+            let ks: BTreeSet<String> = keys(lang).into_iter().collect();
+            for key in required {
+                assert!(ks.contains(key), "{lang:?} missing root key {key}");
+            }
+            let warning = t(
+                lang,
+                "cli.storage_warning",
+                &[
+                    ("tolerance", "degraded".into()),
+                    ("write_ms", "55.00".into()),
+                    ("read_ms", "1.00".into()),
+                ],
+            );
+            assert_ne!(warning, "cli.storage_warning");
+            assert!(warning.contains("degraded"), "{warning}");
+        }
+    }
+
     // @id TEST-UNIT-i18n-071 @fr FR-60 @type UNIT
     #[test]
     fn language_precedence_and_case_insensitive_tags() {

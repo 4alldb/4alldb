@@ -14,6 +14,7 @@
 ### Fixed
 - Storage lock/lease cleanup on last drop; storage probe classification boundaries tested with exact local/degraded/remote latencies.
 - Repository scripts now reject untranslated/missing catalog keys; `.mcp.json` ignored locally.
+- Storage/codebase message keys are kept at the catalog root, so the CLI banner and server log render the localized `storage.degraded`/`storage.remote` warning instead of raw `cli.storage_warning`/`storage.degraded` keys.
 
 ## [0.4.3] - 2026-12-18
 

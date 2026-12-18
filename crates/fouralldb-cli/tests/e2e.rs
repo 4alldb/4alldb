@@ -8,6 +8,7 @@
 )]
 
 use fouralldb_client::{Client, ConnectOptions, QueryOptions, Transfers};
+use fouralldb_proto::{Frame, Kind};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1087,6 +1088,80 @@ fn the_v_command_names_the_server_version_and_edition_in_every_language() {
             "banner, \\v and \\version print exactly `{line}` ({lang}): {text}"
         );
     }
+}
+
+// @id TEST-E2E-T1-ver-001 @fr OR-08 @type E2E-T1
+#[test]
+fn version_flag_names_client_version_and_server_edition() {
+    let expected = format!("4allDB {} Community", env!("CARGO_PKG_VERSION"));
+    let s = Server::start(&[]);
+    for args in [
+        vec!["--version"],
+        vec!["-V"],
+        vec!["--version", "--lang", "pt-BR"],
+    ] {
+        let o = s.cli(&args);
+        assert!(o.status.success(), "{}: {}", args.join(" "), err(&o));
+        assert_eq!(out(&o).trim(), expected, "{}", args.join(" "));
+    }
+    // Enterprise edition comes from the server handshake, without asking for credentials.
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let ack = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut header = [0u8; 9];
+        stream.read_exact(&mut header).unwrap();
+        let len = u32::from_be_bytes([header[5], header[6], header[7], header[8]]) as usize;
+        let mut payload = vec![0u8; len];
+        stream.read_exact(&mut payload).unwrap();
+        let reply = Frame::new(
+            Kind::HelloAck,
+            0,
+            serde_json::to_vec(&json!({
+                "protocol": 1,
+                "server": env!("CARGO_PKG_VERSION"),
+                "edition": "Enterprise"
+            }))
+            .unwrap(),
+        );
+        stream.write_all(&reply.encode()).unwrap();
+    });
+    let o = Command::new(cli_bin())
+        .args([
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "--version",
+        ])
+        .env_remove("FOURALLDB_PORT")
+        .env_remove("LANG")
+        .output()
+        .unwrap();
+    ack.join().unwrap();
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!(
+        out(&o).trim(),
+        format!("4allDB {} Enterprise", env!("CARGO_PKG_VERSION"))
+    );
+    // With no reachable server the client still reports its own version and edition.
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let o = Command::new(cli_bin())
+        .args([
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "--version",
+        ])
+        .env_remove("FOURALLDB_PORT")
+        .env_remove("LANG")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!(out(&o).trim(), expected);
 }
 
 // @id TEST-UI-cli-035 @fr OR-08 @type UI

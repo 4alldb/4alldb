@@ -719,6 +719,26 @@ fn print_help(lang: Lang, topic: Option<&str>, sub: Option<Subcommand>) -> Resul
     Ok(())
 }
 
+fn read_ca(path: Option<&str>, lang: Lang) -> Result<Option<Vec<u8>>, ExitCode> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) => {
+            eprintln!(
+                "{}",
+                t(
+                    lang,
+                    "cli.bad_option",
+                    &[("detail", format!("--ca {path}: {e}"))]
+                )
+            );
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let pre_lang = argv
@@ -757,10 +777,6 @@ fn main() -> ExitCode {
             }
         }
     }
-    if a.version {
-        println!("4alldb {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
-    }
     let host = a
         .host
         .clone()
@@ -774,6 +790,55 @@ fn main() -> ExitCode {
                 .and_then(|p| p.parse().ok())
         })
         .unwrap_or(16180);
+    if a.version {
+        let ca = match read_ca(a.ca.as_deref(), lang) {
+            Ok(ca) => ca,
+            Err(code) => return code,
+        };
+        let opts = ConnectOptions {
+            host,
+            port,
+            tls: a.tls || ca.is_some(),
+            tls_ca_pem: ca,
+            user: None,
+            password: None,
+            token: None,
+            language: Some(lang.tag().to_owned()),
+            database: None,
+        };
+        let connected = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()
+            .and_then(|rt| {
+                rt.block_on(async {
+                    tokio::time::timeout(std::time::Duration::from_secs(2), Client::connect(&opts))
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok())
+                })
+            });
+        let edition = connected
+            .and_then(|c| {
+                c.server["edition"]
+                    .as_str()
+                    .filter(|e| !e.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "Community".into());
+        println!(
+            "{}",
+            t(
+                lang,
+                "cli.version_flag",
+                &[
+                    ("version", env!("CARGO_PKG_VERSION").into()),
+                    ("edition", edition)
+                ]
+            )
+        );
+        return ExitCode::SUCCESS;
+    }
     let user = a
         .user
         .clone()
@@ -801,22 +866,9 @@ fn main() -> ExitCode {
             (Some(u), env_password.or_else(|| ask_password(lang)))
         }
     };
-    let ca = match &a.ca {
-        Some(p) => match std::fs::read(p) {
-            Ok(b) => Some(b),
-            Err(e) => {
-                eprintln!(
-                    "{}",
-                    t(
-                        lang,
-                        "cli.bad_option",
-                        &[("detail", format!("--ca {p}: {e}"))]
-                    )
-                );
-                return ExitCode::from(2);
-            }
-        },
-        None => None,
+    let ca = match read_ca(a.ca.as_deref(), lang) {
+        Ok(ca) => ca,
+        Err(code) => return code,
     };
     let opts_user = user.clone();
     let opts = ConnectOptions {

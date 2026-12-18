@@ -816,7 +816,7 @@ Fixed limits, not configurable per statement: document depth 64, 10 000 fields p
 | `--json` | JSON output (default in the library, optional in the client) |
 | `--quiet`, `-q` | suppress progress output (`ingest`) |
 | `--force` | allow a local file to be overwritten by `FETCH BINARY ... TO` |
-| `--help`, `-h`; `--version`, `-V` | usage; version |
+| `--help`, `-h`; `--version`, `-V` | usage; version and edition (`Community` or `Enterprise`, from the server handshake; `Community` offline) |
 
 Environment: `FOURALLDB_HOST`, `FOURALLDB_PORT`, `FOURALLDB_USER`, `FOURALLDB_TOKEN`, `FOURALLDB_PASSWORD`, `FOURALLDB_DATABASE`. A flag wins over the environment. `--database NAME` (or `FOURALLDB_DATABASE`) selects the database on enterprise servers; `4alldb help ingest` shows the ingest options.
 

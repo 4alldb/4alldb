@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Builds docs/traceability.md: requirement -> code -> tests (from @fr/@id markers) -> result."""
 import re, subprocess, pathlib, sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from i18n import t as tr
+
 root = pathlib.Path(__file__).resolve().parent.parent
 req = (root / "docs/up/02-requirements.md").read_text()
 reqs = {}
@@ -67,5 +70,5 @@ for rid in sorted(reqs, key=lambda r: (r.split("-")[0], int(r.split("-")[1]))):
     out.append(f"| {rid} | {reqs[rid][:90]} | {code_for(rid)} | {'<br>'.join(t[:6])}{' …' if len(t) > 6 else ''} | {result} |")
 (root / "docs/traceability.md").write_text("\n".join(out) + "\n")
 missing = [l for l in out if "**missing**" in l]
-print(f"traceability: {len(reqs)} requirements, {len(missing)} without tests")
+print(tr("traceability.summary", len(reqs), len(missing)))
 sys.exit(1 if missing else 0)

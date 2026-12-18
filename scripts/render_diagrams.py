@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Extracts Mermaid blocks from the UP artifacts and renders them to SVG with mermaid-cli (mmdc)."""
 import pathlib, re, subprocess, sys, json, tempfile
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from i18n import t as tr
+
 root = pathlib.Path(__file__).resolve().parent.parent
 up = root / "docs/up"
 out = up / "16-documentation/diagrams"
@@ -19,7 +22,7 @@ for src in sources:
         r = subprocess.run(["npx", "-y", "@mermaid-js/mermaid-cli", "-p", str(tmp / "pp.json"), "-t", "neutral", "-b", "transparent", "-i", str(mmd), "-o", str(out / f"{name}.svg")], capture_output=True, text=True, timeout=180)
         (ok if r.returncode == 0 and (out / f"{name}.svg").exists() else failed).append((name, src.relative_to(root), r.stderr.strip().splitlines()[-1:] if r.returncode else []))
 for n, s, _ in ok:
-    print(f"rendered {n}.svg <- {s}")
+    print(tr("render.ok", n, s))
 for n, s, e in failed:
-    print(f"FAILED {n} <- {s}: {e}")
+    print(tr("render.failed", n, s, e))
 sys.exit(1 if failed else 0)

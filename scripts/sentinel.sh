@@ -2,16 +2,17 @@
 # Sentinel gate (AGENTS.md §5.1/§5.8): inject a temporary bug, require a failing test, restore.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+. scripts/i18n.sh
 fails=0
 run() { # file, sed expression, cargo test args...
   local file=$1 expr=$2; shift 2
   cp "$file" "$file.sentinel"
   sed -i "$expr" "$file"
-  if cmp -s "$file" "$file.sentinel"; then echo "SENTINEL-NOOP $file: $expr"; fails=$((fails+1)); mv "$file.sentinel" "$file"; return; fi
-  if ! cargo test -q --no-run "$@" >/dev/null 2>&1; then echo "SENTINEL-BROKEN (does not compile) $file: $expr"; fails=$((fails+1))
+  if cmp -s "$file" "$file.sentinel"; then msg sentinel.noop "$file" "$expr"; fails=$((fails+1)); mv "$file.sentinel" "$file"; return; fi
+  if ! cargo test -q --no-run "$@" >/dev/null 2>&1; then msg sentinel.broken "$file" "$expr"; fails=$((fails+1))
   # A mutant may hang instead of failing: the time limit counts as caught.
-  elif timeout 180 cargo test -q "$@" >/dev/null 2>&1; then echo "SENTINEL-MISSED $file: $expr"; fails=$((fails+1))
-  else echo "sentinel caught: $file: $expr"; fi
+  elif timeout 180 cargo test -q "$@" >/dev/null 2>&1; then msg sentinel.missed "$file" "$expr"; fails=$((fails+1))
+  else msg sentinel.caught "$file" "$expr"; fi
   # A restored file is older than the mutant's build: touch it, or cargo keeps the mutant.
   mv "$file.sentinel" "$file"; touch "$file"
 }
@@ -54,5 +55,5 @@ run $H 's/if size > limit {/if false {/' -p fouralldb-server --test http uploads
 run $H 's/flag.store(true, Ordering::Relaxed);/let _ = flag;/' -p fouralldb-server --test http closing_the_connection
 run $H 's/.header_read_timeout(HEADER_TIMEOUT)/.header_read_timeout(None)/' -p fouralldb-server --test http idle_http_connections
 run $H 's/let n = b.len().min(256 << 10);/let n = b.len();/;s/mpsc::channel(8)/mpsc::channel(4096)/' -p fouralldb-server --test http a_large_binary
-echo "sentinel: $fails missed"
+msg sentinel.summary "$fails"
 [ "$fails" -eq 0 ]

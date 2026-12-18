@@ -19,3 +19,5 @@ fuzz/artifacts/
 /docs/up
 /docs/decisions
 /docs/traceability.md
+__pycache__/
+*.pyc

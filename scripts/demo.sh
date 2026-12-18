@@ -5,6 +5,7 @@
 #   scripts/demo.sh [BIN_DIR]   (default: target/release, else target/debug)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/i18n.sh
 BIN=${1:-}
 if [ -z "$BIN" ]; then BIN=target/release; [ -x "$BIN/4alldbd" ] || BIN=target/debug; fi
 [ -x "$BIN/4alldbd" ] || cargo build -q -p fouralldb-server -p fouralldb-cli
@@ -43,5 +44,5 @@ q "SHOW COLLECTIONS"
 q "HELP FIND"
 q "STATS" --json
 q "DELETE FROM books WHERE DOC.year < 1900"
-q "DELETE FROM books" || echo "(expected error: DELETE without WHERE needs ALL)"
-echo; echo "demo: ok"
+q "DELETE FROM books" || msg demo.expected_error
+echo; msg demo.ok

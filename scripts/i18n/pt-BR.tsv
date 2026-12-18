@@ -1,0 +1,66 @@
+# Script messages — pt-BR. Keep keys in parity with the other catalog.
+audit.ok	auditoria: ok
+links.ok	links: ok (%s arquivos)
+maintenance.unsafe	unsafe sem comentário SAFETY
+maintenance.missing_docs	lint missing_docs não habilitado
+maintenance.unsafe_code	lint unsafe_code não habilitado
+maintenance.ok	manutenção: ok
+portability.missing_cc	portabilidade: aarch64-linux-gnu-gcc não instalado (apt install gcc-aarch64-linux-gnu); não é possível verificar aarch64
+portability.ok	portabilidade: aarch64 ok
+release.sizes	4alldbd: %s bytes; 4alldb: %s bytes
+release.too_large	release: grande demais
+release.unexpected_libs	release: bibliotecas compartilhadas inesperadas: %s
+release.ok	release: ok
+release.done	release %s em %s
+secrets.found	segredos: ENCONTRADOS
+secrets.ok	segredos: ok
+service.run_as_root	execute como root
+service.not_active	serviço inativo
+service.not_listening	não está escutando em 127.0.0.1:16180
+service.insert_failed	falha no insert
+service.binary_differs	binário diferente
+service.record_lost	registro perdido após reinício
+service.no_clean_stop	sem mensagem de parada limpa
+service.ok	serviço: ok
+spdx.missing	spdx: cabeçalho ausente em:
+ci.ok	ci: ok
+demo.expected_error	(erro esperado: DELETE sem WHERE exige ALL)
+demo.ok	demo: ok
+install.root	execute como root (sudo)
+install.first_admin	Primeiro administrador: admin / senha em /etc/4alldb/4alldbd.env (somente root).
+install.installed	instalado: /usr/local/bin/4alldbd /usr/local/bin/4alldb
+install.linux_only	4allDB: somente Linux é suportado
+install.unsupported_arch	4allDB: arquitetura %s não suportada
+install.done	4allDB instalado. Senha inicial: sudo cat /etc/4alldb/4alldbd.env
+install.next_steps	Próximos passos: %s/docs/start
+render.ok	renderizado %s.svg <- %s
+render.failed	FALHOU %s <- %s: %s
+sentinel.noop	SENTINEL-NOOP %s: %s (mutação não aplicada)
+sentinel.broken	SENTINEL-BROKEN %s: %s (não compila)
+sentinel.missed	SENTINEL-MISSED %s: %s (teste continuou passando)
+sentinel.caught	sentinela detectou: %s: %s
+sentinel.summary	sentinela: %s não detectados
+trace.skipped	trace_check: IGNORADO (docs/up ausente)
+trace.missing	ausente: %s
+trace.summary	trace_check: %s ausentes
+traceability.summary	rastreabilidade: %s requisitos, %s sem testes
+build.usage	uso: build_embedding.py <model_dir> <out.bin> [parity.json]
+build.texts	textos
+eval.server_timeout	o servidor não anunciou uma porta
+eval.fixture_failed	falha na fixture:
+eval.scale_note	passagem completa sob demanda medida; o custo incremental do worker ainda não é separável
+eval.proxy_for	NMI (associação não é exposta)
+eval.variant	variante
+eval.sizes	tamanhos:
+eval.size_item	%s MB, %s peças
+eval.report.vector	%s: somente VETOR, por modelo de embedding (passagens de 200 palavras)
+eval.report.fusion	%s: fusão, %s%s, passagens de %s palavras
+eval.plurals	 +plurais
+eval.top_score	maior pontuação: respondidas mediana %s, sem resposta mediana %s máx %s
+eval.replica	réplica: cosseno mínimo vs Rust: %s
+i18n.ok	i18n: ok
+service.sigterm_status	saída diferente de zero no SIGTERM
+i18n.catalogs_missing	i18n: catálogos ausentes
+i18n.catalogs_differ	i18n: catálogos divergem
+i18n.empty_message	i18n: mensagem vazia
+i18n.failed	i18n: %s falhou: %s

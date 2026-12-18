@@ -4,5 +4,6 @@
 # reported but do not fail: chrono (via lopdf) and paste (via lofty) as of 2026-12-09.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/i18n.sh
 cargo audit --deny yanked
-echo "audit: ok"
+msg audit.ok

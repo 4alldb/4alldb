@@ -10,6 +10,8 @@ every measurement and its gate verdict. NMI is proxied by community purity + gro
 """
 import argparse, json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+from i18n import t as tr
 
 ROOT = Path(__file__).resolve().parent.parent
 PW = "eval-discovery-password"
@@ -42,7 +44,7 @@ class Server:
                 self.port = int(m.group(1).rsplit(":", 1)[1].strip("."))
                 break
             if time.time() > deadline:
-                raise SystemExit("server did not announce a port")
+                raise SystemExit(tr("eval.server_timeout"))
 
     def stop(self):
         self.proc.terminate()
@@ -160,7 +162,7 @@ def main():
     try:
         r, _ = cli(fixture(a.n), s.port)
         if r.returncode != 0:
-            raise SystemExit("fixture failed:\n" + r.stderr[-2000:] + r.stdout[-2000:])
+            raise SystemExit(tr("eval.fixture_failed") + "\n" + r.stderr[-2000:] + r.stdout[-2000:])
 
         # G-D2: rule quality ---------------------------------------------------------------
         r, _ = cli("DISCOVER ON disc VERBOSITY quiet\n", s.port)
@@ -189,7 +191,7 @@ def main():
             purity.append(1.0 if len(gs) <= 1 else 0.0)
         out["gd4_communities"] = {
             "count": len(comms), "purity": round(sum(purity) / len(purity), 3) if purity else None,
-            "groups_covered": sorted(groups_seen), "proxy_for": "NMI (membership is not exposed)",
+            "groups_covered": sorted(groups_seen), "proxy_for": tr("eval.proxy_for"),
         }
         # bursts + AUC
         b = rows(r.stdout, "burst")
@@ -223,7 +225,7 @@ def main():
                 "discover_s_1n": round(t_d1, 2), "discover_s_4n": round(t_d4, 2),
                 "us_per_record_pass_1n": round(per_n * 1e6, 1), "us_per_record_pass_4n": round(per_4n * 1e6, 1),
                 "gate_4n_le_4_5x_n": t_d4 <= 4.5 * t_d1,
-                "note": "on-demand full pass measured; the incremental worker cost is not separable yet",
+                "note": tr("eval.scale_note"),
             }
     finally:
         s.stop()

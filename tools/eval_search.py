@@ -7,6 +7,8 @@ MODEL_DIR holds minishlab/potion-multilingual-128M (model.safetensors, tokenizer
 outside the repository. Needs numpy, safetensors, tokenizers.
 """
 import json, math, os, random, re, subprocess, sys, unicodedata
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+from i18n import t as tr
 from collections import Counter, defaultdict
 import numpy as np
 from safetensors.numpy import load_file
@@ -225,7 +227,7 @@ def pdf_set(listing, n=60):
 
 def report(title, res, keys):
     print(f"\n## {title}")
-    print(f"{'variant':34}" + "".join(f"{k:>14}" for k in keys) + "   (recall@5/mrr)")
+    print(f"{t('eval.variant'):34}" + "".join(f"{k:>14}" for k in keys) + "   (recall@5/mrr)")
     for name, kinds in res:
         print(f"{name:34}" + "".join(f"{kinds[k][1]:7.3f}/{kinds[k][2]:.3f} " if k in kinds else f"{'-':>14}" for k in keys))
 
@@ -235,7 +237,7 @@ def main():
     built_in = src.pruned(10**7, int8=True)
     if "--export" in sys.argv:  # replica check against the Rust test `export_vectors`
         ref = json.load(open(sys.argv[sys.argv.index("--export") + 1]))
-        print("replica min cosine vs Rust:", min(float(built_in(t) @ np.array(v, np.float32)) for t, v in ref))
+        print(tr("eval.replica", f"{min(float(built_in(t) @ np.array(v, np.float32)) for t, v in ref):.3f}"))
         return
     ladder = [
         ("T0 original model", src.native()),
@@ -248,19 +250,19 @@ def main():
     sets = datasets()
     if "--pdfs" in sys.argv:
         sets["pdf pages (known item)"] = pdf_set(sys.argv[sys.argv.index("--pdfs") + 1])
-    print("sizes:", {n: f"{e.size_mb:.0f} MB, {e.pieces} pieces" for n, e in ladder if hasattr(e, "size_mb")})
+    print(tr("eval.sizes"), {n: tr("eval.size_item", f"{e.size_mb:.0f}", e.pieces) for n, e in ladder if hasattr(e, "size_mb")})
     for title, (notes, queries) in sets.items():
         kinds = sorted({k for _, w, k in queries if w}) + ["all"]
-        report(f"{title}: VECTOR only, by embedder (200-word passages)",
+        report(tr("eval.report.vector", title),
                [(n, evaluate(Index(notes, e), queries, {"vector"})[0]["vector"]) for n, e in ladder], kinds)
         for words in (200, 100):
             for name, stem in (("C3 built-in (all latin, int8)", None), ("C3 built-in (all latin, int8)", singular)):
                 res, tops = evaluate(Index(notes, dict(ladder)[name], words, stem), queries)
-                report(f"{title}: fusion, {name}{' +plurals' if stem else ''}, {words}-word passages", res.items(), kinds)
+                report(tr("eval.report.fusion", title, name, tr("eval.plurals") if stem else "", words), res.items(), kinds)
                 if tops["vector"][1]:
                     for m in res:
                         ok, none = tops[m]
-                        print(f"   {m:14} top score: answered median {np.median(ok):.3f}, unanswerable median {np.median(none):.3f} max {max(none):.3f}")
+                        print(f"   {m:14} " + tr("eval.top_score", f"{np.median(ok):.3f}", f"{np.median(none):.3f}", f"{max(none):.3f}"))
             if max(len(t.split()) for _, t in notes) <= words:
                 break
 

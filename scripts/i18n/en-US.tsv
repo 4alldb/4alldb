@@ -1,0 +1,66 @@
+# Script messages — en-US. Keep keys in parity with the other catalog.
+audit.ok	audit: ok
+links.ok	links: ok (%s files)
+maintenance.unsafe	unsafe without SAFETY comment
+maintenance.missing_docs	missing_docs lint not enabled
+maintenance.unsafe_code	unsafe_code lint not enabled
+maintenance.ok	maintenance: ok
+portability.missing_cc	portability: aarch64-linux-gnu-gcc not installed (apt install gcc-aarch64-linux-gnu); cannot check aarch64
+portability.ok	portability: aarch64 ok
+release.sizes	4alldbd: %s bytes; 4alldb: %s bytes
+release.too_large	release: too large
+release.unexpected_libs	release: unexpected shared libraries: %s
+release.ok	release: ok
+release.done	release %s in %s
+secrets.found	secrets: FOUND
+secrets.ok	secrets: ok
+service.run_as_root	run as root
+service.not_active	service not active
+service.not_listening	not listening on 127.0.0.1:16180
+service.insert_failed	insert failed
+service.binary_differs	binary differs
+service.record_lost	record lost after restart
+service.no_clean_stop	no clean stop message
+service.ok	service: ok
+spdx.missing	spdx: header missing in:
+ci.ok	ci: ok
+demo.expected_error	(expected error: DELETE without WHERE needs ALL)
+demo.ok	demo: ok
+install.root	run as root (sudo)
+install.first_admin	First administrator: admin / password in /etc/4alldb/4alldbd.env (root only).
+install.installed	installed: /usr/local/bin/4alldbd /usr/local/bin/4alldb
+install.linux_only	4allDB: only Linux is supported
+install.unsupported_arch	4allDB: architecture %s is not supported
+install.done	4allDB installed. Initial password: sudo cat /etc/4alldb/4alldbd.env
+install.next_steps	Next steps: %s/docs/start
+render.ok	rendered %s.svg <- %s
+render.failed	FAILED %s <- %s: %s
+sentinel.noop	SENTINEL-NOOP %s: %s (mutation did not apply)
+sentinel.broken	SENTINEL-BROKEN %s: %s (does not compile)
+sentinel.missed	SENTINEL-MISSED %s: %s (test still passed)
+sentinel.caught	sentinel caught: %s: %s
+sentinel.summary	sentinel: %s missed
+trace.skipped	trace_check: SKIPPED (docs/up absent)
+trace.missing	missing: %s
+trace.summary	trace_check: %s missing
+traceability.summary	traceability: %s requirements, %s without tests
+build.usage	usage: build_embedding.py <model_dir> <out.bin> [parity.json]
+build.texts	texts
+eval.server_timeout	server did not announce a port
+eval.fixture_failed	fixture failed:
+eval.scale_note	on-demand full pass measured; the incremental worker cost is not separable yet
+eval.proxy_for	NMI (membership is not exposed)
+eval.variant	variant
+eval.sizes	sizes:
+eval.size_item	%s MB, %s pieces
+eval.report.vector	%s: VECTOR only, by embedder (200-word passages)
+eval.report.fusion	%s: fusion, %s%s, %s-word passages
+eval.plurals	 +plurals
+eval.top_score	top score: answered median %s, unanswerable median %s max %s
+eval.replica	replica min cosine vs Rust: %s
+i18n.ok	i18n: ok
+service.sigterm_status	non-zero exit on SIGTERM
+i18n.catalogs_missing	i18n: catalogs missing
+i18n.catalogs_differ	i18n: catalogs differ
+i18n.empty_message	i18n: empty message
+i18n.failed	i18n: %s failed: %s

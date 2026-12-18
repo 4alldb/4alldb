@@ -10,6 +10,8 @@ With a third argument, also writes [text, pieces] pairs of the reference tokeniz
 the kept pieces, for the Rust parity test.
 """
 import json, os, struct, sys, unicodedata
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+from i18n import t as tr
 import numpy as np
 from safetensors.numpy import load_file
 from tokenizers import Tokenizer, models
@@ -22,6 +24,10 @@ def latin(piece):
         for c in piece
     )
 
+
+if len(sys.argv) < 3:
+    print(tr("build.usage"), file=sys.stderr)
+    raise SystemExit(2)
 
 src, out = sys.argv[1], sys.argv[2]
 emb = load_file(f"{src}/model.safetensors")["embeddings"].astype(np.float32)
@@ -64,4 +70,4 @@ if len(sys.argv) > 3:
         enc = tok.encode(t, add_special_tokens=False)
         pairs.append([t, [p for p, i in zip(enc.tokens, enc.ids) if i != 0]])
     json.dump(pairs, open(sys.argv[3], "w"), ensure_ascii=False, indent=0)
-    print(sys.argv[3], len(pairs), "texts")
+    print(sys.argv[3], len(pairs), tr("build.texts"))

@@ -12,6 +12,7 @@ fuzz/artifacts/
 
 # Local notes and files kept out of the repository
 .4alldb/
+.mcp.json
 
 # Maintainer-only documents: symlinks into the private repository
 /AGENTS.md

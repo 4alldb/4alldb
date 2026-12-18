@@ -173,6 +173,8 @@ pub struct Outcome {
     pub columns: Vec<String>,
     /// Result rows.
     pub rows: Vec<Map<String, Value>>,
+    /// Rows are records (`FIND`/`GET`): `full`/`debug` text renders them as record blocks.
+    pub record_rows: bool,
     /// Warnings.
     pub warnings: Vec<Warning>,
     /// One-line summary (brief and above).
@@ -196,6 +198,7 @@ impl Outcome {
             ids: Vec::new(),
             columns: Vec::new(),
             rows: Vec::new(),
+            record_rows: false,
             warnings: Vec::new(),
             summary: None,
             plan: None,

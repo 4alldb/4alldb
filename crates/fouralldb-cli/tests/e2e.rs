@@ -402,16 +402,11 @@ fn each_verbosity_level_shows_what_it_promises_in_text_and_json() {
         serde_json::from_str(out(&s.cli(&["-c", &format!("{q} VERBOSITY {v}"), "--json"])).trim())
             .unwrap()
     };
+    // Por quê (2026-12-18): requisito do solicitante — com RETURN, todos os níveis (quiet/full/debug) projetam só o RETURN; só sem RETURN o full/debug mostra o registro inteiro.
     let quiet = j("quiet");
     assert!(quiet.get("summary").is_none());
-    assert_eq!(
-        quiet["rows"][0]
-            .as_object()
-            .unwrap()
-            .keys()
-            .collect::<Vec<_>>(),
-        vec!["id"]
-    );
+    assert_eq!(quiet["columns"], json!(["DOC.title"]));
+    assert_eq!(quiet["rows"][0], json!({"DOC.title": "Dune"}));
     let brief = j("brief");
     assert_eq!(brief["rows"][0], json!({"DOC.title": "Dune"}));
     assert!(
@@ -421,20 +416,42 @@ fn each_verbosity_level_shows_what_it_promises_in_text_and_json() {
             .starts_with("Found 1 record")
     );
     let full = j("full");
-    assert!(
-        full["rows"][0]["note"]["passages"].is_array()
-            && full["rows"][0]["graph"]["nodes"].is_array()
-    );
+    assert_eq!(full["columns"], json!(["DOC.title"]));
+    assert_eq!(full["rows"][0], json!({"DOC.title": "Dune"}));
     let debug = j("debug");
     assert!(debug["plan"]["steps"].is_array());
+    assert_eq!(debug["rows"][0], json!({"DOC.title": "Dune"}));
     for v in ["quiet", "brief", "full", "debug"] {
         let t = out(&s.cli(&["-c", &format!("{q} VERBOSITY {v}")]));
-        assert!(
-            t.contains(if v == "quiet" { "records:" } else { "Dune" }),
-            "{v}: {t}"
-        );
+        assert!(t.contains("Dune"), "{v}: {t}");
         assert!(!t.contains('\u{1b}'), "no ANSI colors");
     }
+}
+
+// @id TEST-E2E-T1-proj-008 @fr FR-49 @fr FR-50 @fr OR-08 @type E2E-T1
+#[test]
+fn shell_expanded_output_with_return_shows_only_requested_columns_untruncated() {
+    let s = Server::start(&[]);
+    let long = vec!["palavra"; 30].join(" ");
+    let input = format!(
+        "CREATE COLLECTION t\nINSERT INTO t DOC {{\"title\": \"Tarefa\"}} NOTE 'inicio {long} fim' GRAPH $$ SET self:T $$\n\\x\nFIND IN t RETURN NOTE\nexit\n"
+    );
+    let o = shell(
+        &s,
+        &["--user", "admin"],
+        &input,
+        &[("FOURALLDB_PASSWORD", PW)],
+    );
+    let (so, se) = (out(&o), err(&o));
+    assert!(o.status.success(), "{se}");
+    assert!(so.contains("Expanded output is on."), "{so}");
+    assert!(so.contains("NOTE:"), "{so}");
+    assert!(
+        so.contains(&format!("inicio {long} fim")),
+        "note truncated: {so}"
+    );
+    assert!(!so.contains("doc:"), "RETURN NOTE leaked doc: {so}");
+    assert!(!so.contains('\u{2026}'), "truncation marker: {so}");
 }
 
 // @id TEST-UI-cli-001 @fr FR-59 @fr OR-08 @type UI

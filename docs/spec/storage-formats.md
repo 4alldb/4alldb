@@ -1,4 +1,4 @@
-# 4alldb storage formats — version 1
+# 4alldb storage formats: version 1
 
 Data directory layout:
 ```

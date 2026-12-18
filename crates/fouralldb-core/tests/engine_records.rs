@@ -323,6 +323,108 @@ fn get_returns_the_record_or_a_not_found_warning() {
     assert_eq!(quiet.rows[0].keys().collect::<Vec<_>>(), vec!["id"]);
 }
 
+// @id TEST-INT-proj-160 @fr FR-49 @fr FR-50 @fr FR-51 @type INTEGRATION
+#[test]
+fn return_projections_win_over_full_and_debug_but_only_when_return_is_given() {
+    let mut db = TestDb::new();
+    let ids = library(&mut db);
+
+    let full = db.run(&format!(
+        "GET FROM books ID '{}' RETURN DOC.title, NOTE VERBOSITY full",
+        ids[0]
+    ));
+    assert_eq!(full.columns, vec!["DOC.title", "NOTE"]);
+    let row = &full.rows[0];
+    assert_eq!(row.len(), 2, "only the RETURN columns: {row:?}");
+    assert_eq!(row["DOC.title"], json!("Dune"));
+    assert!(row["NOTE"].as_str().unwrap().contains("politics"));
+    assert!(
+        !row.contains_key("doc") && !row.contains_key("note") && !row.contains_key("graph"),
+        "RETURN must not leak whole-record parts: {row:?}"
+    );
+    assert!(full.summary.is_some(), "full keeps the summary with RETURN");
+
+    let o = db
+        .run("FIND IN books WHERE DOC.year = 1965 RETURN DOC, NOTE.passages, GRAPH VERBOSITY full");
+    assert_eq!(o.columns, vec!["DOC", "NOTE.passages", "GRAPH"]);
+    assert_eq!(o.rows[0].len(), 3);
+    assert_eq!(o.rows[0]["DOC"]["title"], json!("Dune"));
+    assert!(o.rows[0]["NOTE.passages"].is_array());
+    assert!(o.rows[0]["GRAPH"]["nodes"].is_array());
+
+    let debug = db.run("FIND IN books WHERE DOC.year = 1965 RETURN DOC.title VERBOSITY debug");
+    assert_eq!(debug.columns, vec!["DOC.title"]);
+    assert_eq!(debug.rows[0]["DOC.title"], json!("Dune"));
+    assert_eq!(debug.rows[0].len(), 1);
+    assert!(debug.plan.is_some(), "debug keeps its plan");
+
+    let quiet = db.run("FIND IN books WHERE DOC.year = 1965 RETURN DOC.title VERBOSITY quiet");
+    assert_eq!(quiet.columns, vec!["DOC.title"]);
+    assert_eq!(quiet.rows[0]["DOC.title"], json!("Dune"));
+    assert_eq!(quiet.rows[0].len(), 1);
+    assert!(quiet.summary.is_none(), "quiet has no summary");
+
+    let all = db.run("FIND IN books WHERE DOC.year = 1965 VERBOSITY full");
+    assert_eq!(
+        all.columns,
+        vec!["id", "doc", "note", "graph", "binary", "score"]
+    );
+    for k in ["id", "doc", "note", "graph", "binary", "score"] {
+        assert!(all.rows[0].contains_key(k), "{k}: {:?}", all.rows[0]);
+    }
+    assert!(all.rows[0]["note"]["passages"].is_array());
+    let all_debug = db.run("FIND IN books WHERE DOC.year = 1965 VERBOSITY debug");
+    assert!(all_debug.plan.is_some());
+    assert!(all_debug.rows[0].contains_key("graph"));
+
+    let brief = db.run("FIND IN books WHERE DOC.year = 1965 RETURN DOC.title VERBOSITY brief");
+    assert_eq!(brief.columns, vec!["DOC.title"]);
+    assert_eq!(brief.rows[0]["DOC.title"], json!("Dune"));
+    assert_eq!(brief.rows[0].len(), 1);
+}
+
+// @id TEST-INT-proj-161 @fr FR-49 @fr FR-50 @fr NFR-05 @type INTEGRATION
+#[test]
+fn full_text_of_a_returned_note_is_expanded_and_not_truncated() {
+    let mut db = TestDb::new();
+    db.books();
+    let middle = "palavra ".repeat(40);
+    let middle = middle.trim();
+    let note = format!("inicio\n{middle}\nfim");
+    let id = db.insert_book("Longa", 2026, &note, "SET self:Livro");
+    let o = db.run(&format!(
+        "GET FROM books ID '{id}' RETURN NOTE VERBOSITY full"
+    ));
+    assert_eq!(o.columns, vec!["NOTE"]);
+    let text =
+        fouralldb_core::render::response_text_w(&o, fouralldb_core::i18n::Lang::EnUs, Some(80));
+    assert!(text.contains("NOTE:"), "{text}");
+    assert!(
+        text.contains("inicio") && text.contains(middle) && text.contains("fim"),
+        "note truncated: {text}"
+    );
+    assert!(!text.contains('\u{2026}'), "ellipsis found: {text}");
+    assert!(!text.contains("doc:"), "RETURN NOTE leaked doc: {text}");
+}
+
+// @id TEST-INT-proj-162 @fr FR-49 @fr FR-66 @type INTEGRATION
+#[test]
+fn return_projections_win_over_full_in_multi_collection_find() {
+    let mut db = TestDb::new();
+    two_collections(&mut db);
+    let o = db.run("FIND IN * RETURN DOC.title VERBOSITY full");
+    assert_eq!(o.columns, vec!["collection", "DOC.title"]);
+    assert_eq!(o.rows.len(), 2);
+    for r in &o.rows {
+        assert_eq!(r.len(), 2, "{r:?}");
+        assert!(
+            r.contains_key("collection") && r.contains_key("DOC.title"),
+            "{r:?}"
+        );
+        assert!(!r.contains_key("doc") && !r.contains_key("note"), "{r:?}");
+    }
+}
+
 // @id TEST-INT-upd-060 @fr FR-47 @id UC-08-MAIN @id OP-updateRecords @type INTEGRATION
 #[test]
 fn update_document_fields_bumps_version_and_timestamp() {

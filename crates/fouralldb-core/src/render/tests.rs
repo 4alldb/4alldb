@@ -29,6 +29,7 @@ fn outcome() -> Outcome {
                 .unwrap()
                 .clone(),
         ],
+        record_rows: false,
         warnings: vec![Warning {
             code: "I18N-FALLBACK".into(),
             args: vec![
@@ -210,6 +211,7 @@ fn a_star_column_renders_the_whole_row_instead_of_blank_cells() {
                 .unwrap()
                 .clone(),
         ],
+        record_rows: false,
         warnings: vec![],
         summary: None,
         plan: None,

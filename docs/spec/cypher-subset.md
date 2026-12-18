@@ -1,4 +1,4 @@
-# Cypher subset — 4alldb v1
+# Cypher subset: 4alldb v1
 
 Reference: openCypher 9. Anything not listed → `4QL-CYPHER-UNSUPPORTED` naming the feature.
 

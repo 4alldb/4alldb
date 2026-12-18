@@ -26,7 +26,7 @@
 
 **O banco de dados certo para evidência de IA e descoberta de padrões: seu arquivo-fonte, seu significado, suas relações e seus metadados, armazenados em um único registro atômico.**
 
-O 4allDB é um servidor de banco de dados autocontido, de nó único, para engenheiros de IA e desenvolvedores que constroem recuperação aumentada (RAG), GraphRAG, memória de agentes e sistemas de conhecimento auditáveis. Cada **registro** é uma unidade atômica de quatro partes — documento JSON (**D**), nota semântica com vetores internos (**V**), grafo de propriedades (**G**) e um arquivo binário opcional (**B**) — consultada por uma única linguagem, a **4QL**, via TCP ou HTTP.
+O 4allDB é um servidor de banco de dados autocontido, de nó único, para engenheiros de IA e desenvolvedores que constroem recuperação aumentada (RAG), GraphRAG, memória de agentes e sistemas de conhecimento auditáveis. Cada **registro** é uma unidade atômica de quatro partes: documento JSON (**D**), nota semântica com vetores internos (**V**), grafo de propriedades (**G**) e um arquivo binário opcional (**B**), todas consultadas por uma única linguagem, a **4QL**, via TCP ou HTTP.
 
 Sem banco vetorial externo. Sem banco de grafos separado. Sem cola para object store. Sem API de embedding. Sem dependência de nuvem.
 
@@ -34,11 +34,11 @@ Sem banco vetorial externo. Sem banco de grafos separado. Sem cola para object s
 
 | O problema numa stack de IA típica | Como o 4allDB resolve |
 |---|---|
-| Metadados num banco, embeddings num vector DB, relações num graph DB, arquivos num object store e um pipeline para sincronizar tudo — cada escrita tem vários pontos de falha. | **Um registro, uma escrita atômica.** D, V, G e B são gravados juntos; se qualquer parte falhar, nada é gravado. Um servidor, uma linguagem de consulta, um backup. |
+| Metadados num banco, embeddings num vector DB, relações num graph DB, arquivos num object store e um pipeline para sincronizar tudo: cada escrita tem vários pontos de falha. | **Um registro, uma escrita atômica.** D, V, G e B são gravados juntos; se qualquer parte falhar, nada é gravado. Um servidor, uma linguagem de consulta, um backup. |
 | Embeddings dependem de API externa, custam por token e derivam quando o provedor muda. | **Modelo de embedding multilíngue embutido, em CPU e offline.** Sem rede, sem chaves de API. Os vetores carregam a versão do modelo; `REINDEX` migra e vetores antigos nunca são misturados em silêncio (`VEC-STALE-MODEL`). |
 | Respostas de RAG são difíceis de confiar: citações param num ID de chunk e não há como provar o que foi recuperado nem que existia. | **Recuperação com fonte e evidência verificável.** `ingest` preserva nome do arquivo e página; cada escrita acrescenta uma folha a um log de Merkle; checkpoints assinados (ML-DSA-65) e bundles `PROVE` são conferidos offline com `4alldb verify`. |
 | Filtros estruturados, busca semântica, travessia de grafo e atributos de arquivo exigem quatro linguagens e middleware. | **Um statement 4QL combina tudo:** filtros `DOC.*`, busca híbrida `NOTE NEAR`, travessia `GRAPH MATCH`, condições `BINARY.*`/`META.*`, com `EXPLAIN` e códigos de erro estáveis. |
-| PDFs, imagens, áudio e arquivos compactados entram como blobs opacos; os metadados ficam noutro lugar. | **Camada de binários em stream com metadados automáticos.** Chunks FastCDC, verificação BLAKE3, zstd, deduplicação, leitura por faixa — e metadados extraídos injetados automaticamente em D, V e G. |
+| PDFs, imagens, áudio e arquivos compactados entram como blobs opacos; os metadados ficam noutro lugar. | **Camada de binários em stream com metadados automáticos.** Chunks FastCDC, verificação BLAKE3, zstd, deduplicação, leitura por faixa, e metadados extraídos injetados automaticamente em D, V e G. |
 | Chamadas de ferramentas por agentes falham com erros de texto inconsistentes e saída não determinística. | **Contrato pronto para agentes:** saída JSON com o mesmo conteúdo do texto, códigos de erro estáveis com linha/coluna/trecho/dica, parâmetros, `HELP`/`DESCRIBE`, consultas canceláveis, API HTTP com contrato OpenAPI e protocolo documentado. |
 | Auto-hospedar ou operar em rede isolada significa empilhar vários serviços pesados. | **Um binário pequeno.** 16,9 MB medidos para o servidor com a tabela de embedding, memória ociosa < 64 MiB, inicialização < 1 s, bind em loopback por padrão, TLS com troca de chaves pós-quântica híbrida. |
 
@@ -50,7 +50,7 @@ Sem banco vetorial externo. Sem banco de grafos separado. Sem cola para object s
 - **Auditoria, compliance e perícia:** log de evidência append-only, checkpoints assinados, provas de registro/busca/ausência verificadas offline e fronteira explícita (evidência prova existência/ausência, não verdade).
 - **Ambientes self-hosted, offline e sensíveis à privacidade:** embeddings só em CPU, sem serviços externos, implantação de nó único sob systemd.
 
-**Quando não usar:** o 4allDB não é um cluster OLTP/OLAP distribuído, substituto direto de PostgreSQL nem um motor de transações multi-statement. A versão 0.4.2 é de nó único, sem replicação/sharding, sem criptografia em repouso e sem transações multi-statement — veja [limites e não-objetivos](docs/guide/operations.md#limits-of-version-1) e [operações](docs/guide/operations.md).
+**Quando não usar:** o 4allDB não é um cluster OLTP/OLAP distribuído, substituto direto de PostgreSQL nem um motor de transações multi-statement. A versão 0.4.3 é de nó único, sem replicação/sharding, sem criptografia em repouso e sem transações multi-statement: veja [limites e não-objetivos](docs/guide/operations.md#limits-of-version-1) e [operações](docs/guide/operations.md).
 
 ## O modelo de registro
 
@@ -58,10 +58,10 @@ Um **registro** do 4allDB é a tupla **(D, V, G, B)**:
 
 | Parte | O que guarda | Quem escreve |
 |---|---|---|
-| **D — documento** | Objeto JSON sem schema (RFC 8259), até 16 MiB por padrão. Filtro por caminho com ponto, índices secundários/únicos. Chaves de topo com `_` são reservadas (`_id`, `_created`, `_updated`, `_version`, `_binary`). | Usuário |
-| **V — vetores** | Uma **nota** em texto livre (UTF-8, até 1 MiB) dividida em passagens de ~200 palavras com sobreposição; o modelo embutido gera um vetor de 256 dimensões por passagem. `NOTE NEAR` pontua o registro pela melhor passagem. | Usuário escreve a nota; o 4allDB calcula os vetores |
-| **G — grafo** | Texto Cypher ancorado em `self` (nó `Record`). Nós/arestas pertencem ao registro ou ficam compartilhados via `MERGE`; outros registros podem atravessar, mas não alterar. Sem `GRAPH`, um grafo gerado é gravado automaticamente. | Usuário e/ou 4allDB |
-| **B — binário** | Zero ou um arquivo de qualquer tamanho: em stream, em chunks (FastCDC 1/4/16 MiB), verificado por BLAKE3, comprimido com zstd (`none`/`fast`/`balanced`/`high`/`ultra`), deduplicado por chunk, com leitura por faixa. Metadados são extraídos para `_binary`, passagens da nota e nós do grafo. | Usuário envia; o 4allDB armazena e enriquece |
+| **D: documento** | Objeto JSON sem schema (RFC 8259), até 16 MiB por padrão. Filtro por caminho com ponto, índices secundários/únicos. Chaves de topo com `_` são reservadas (`_id`, `_created`, `_updated`, `_version`, `_binary`). | Usuário |
+| **V: vetores** | Uma **nota** em texto livre (UTF-8, até 1 MiB) dividida em passagens de ~200 palavras com sobreposição; o modelo embutido gera um vetor de 256 dimensões por passagem. `NOTE NEAR` pontua o registro pela melhor passagem. | Usuário escreve a nota; o 4allDB calcula os vetores |
+| **G: grafo** | Texto Cypher ancorado em `self` (nó `Record`). Nós/arestas pertencem ao registro ou ficam compartilhados via `MERGE`; outros registros podem atravessar, mas não alterar. Sem `GRAPH`, um grafo gerado é gravado automaticamente. | Usuário e/ou 4allDB |
+| **B: binário** | Zero ou um arquivo de qualquer tamanho: em stream, em chunks (FastCDC 1/4/16 MiB), verificado por BLAKE3, comprimido com zstd (`none`/`fast`/`balanced`/`high`/`ultra`), deduplicado por chunk, com leitura por faixa. Metadados são extraídos para `_binary`, passagens da nota e nós do grafo. | Usuário envia; o 4allDB armazena e enriquece |
 
 **Atomicidade:** gravar um registro é tudo-ou-nada. Se o documento, a nota, o grafo ou o binário falhar na validação ou no armazenamento, nada é gravado. Vários registros num `INSERT` são atômicos como lote. Os IDs são **UUIDv7** ordenados no tempo.
 
@@ -69,7 +69,7 @@ Um **registro** do 4allDB é a tupla **(D, V, G, B)**:
 
 - Metadados em `_binary`: nome, tamanho, hash BLAKE3, media type (magic bytes primeiro), tamanho armazenado/compressão/taxa, chunks, hora de upload, avisos. Extratores por formato acrescentam `width/height/EXIF` de imagem, `pages/title/author` de PDF, tags/duração de áudio, entradas de ZIP/TAR.
 - Uma frase automática na nota por idioma suportado (`en-US`, `pt-BR`), para o arquivo ser encontrado nos dois.
-- Grafo: `(self)-[:HAS_BINARY]->(:Binary)-[:OF_TYPE]->(:MediaType)`, com `Binary` mesclado por hash — uploads do mesmo arquivo compartilham um nó.
+- Grafo: `(self)-[:HAS_BINARY]->(:Binary)-[:OF_TYPE]->(:MediaType)`, com `Binary` mesclado por hash: uploads do mesmo arquivo compartilham um nó.
 - **Grafo gerado** mesmo sem `GRAPH` explícito: label da collection, `REFERS_TO` para registros existentes por ID, `HAS_<FIELD>` para campos curtos/listas (author, category, city, publisher…), `LINKS_TO` para domínios de URL, `IN_LANGUAGE`; campos de segredo são excluídos.
 
 ## Início rápido
@@ -135,7 +135,7 @@ Códigos de saída: `0` ok, `1` erro de statement (JSON de erro em stdout), `2` 
 
 - Idempotente pelo hash BLAKE3 do arquivo: repetir só carrega o que mudou; cargas interrompidas são completadas.
 - Texto de PDF via `pdftotext`; `--ocr` lê páginas digitalizadas com `pdftoppm` + `tesseract`.
-- `search --mode hybrid|lexical|vector` — use `lexical` para nomes e identificadores, `vector` para significado.
+- `search --mode hybrid|lexical|vector`: use `lexical` para nomes e identificadores, `vector` para significado.
 
 ### Agentes via HTTP
 
@@ -168,7 +168,7 @@ A API HTTP tem [contrato OpenAPI](docs/spec/http-api.yaml); outras linguagens po
 
 ### Camada de binários e evidência do arquivo-fonte
 
-- **Stream nos dois sentidos** com memória limitada — arquivos maiores que a RAM do servidor são suportados; `FETCH BINARY ... RANGE a..b` lê só os chunks necessários.
+- **Stream nos dois sentidos** com memória limitada: arquivos maiores que a RAM do servidor são suportados; `FETCH BINARY ... RANGE a..b` lê só os chunks necessários.
 - **Chunking content-defined** (FastCDC), BLAKE3 por chunk e por arquivo verificado em toda leitura, compressão zstd que pula chunks incompressíveis, deduplicação com contagem de referências, packs append-only de ~1 GiB e `COMPACT`.
 - **Pipeline de extratores** para imagens (tamanho + EXIF), PDFs (páginas/título/autor), áudio (duração/título/artista/álbum) e ZIP/TAR (entradas) com limites de tempo/memória; extrator que falha nunca aborta o insert.
 - **Ingestão idempotente** de pastas com `4alldb ingest` e busca com fonte via `4alldb search`, citando `arquivo:página`.
@@ -219,7 +219,7 @@ Nota honesta: inserts unitários duráveis no mesmo disco rotacional ficam em ~6
 
 ## Documentação
 
-Comece no **[hub de documentação](docs/README.md)** — caminhos de leitura por papel, mapa de recursos e índice de receitas.
+Comece no **[hub de documentação](docs/README.md)**: caminhos de leitura por papel, mapa de recursos e índice de receitas.
 
 | Documento | Conteúdo |
 |---|---|
@@ -238,7 +238,7 @@ Comece no **[hub de documentação](docs/README.md)** — caminhos de leitura po
 
 ## Estado atual e limites
 
-- **Versão:** 0.4.2 (pré-1.0; formato de armazenamento 3). Interfaces ainda podem evoluir; mudanças disruptivas são documentadas no [CHANGELOG.md](CHANGELOG.md).
+- **Versão:** 0.4.3 (pré-1.0; formato de armazenamento 3). Interfaces ainda podem evoluir; mudanças disruptivas são documentadas no [CHANGELOG.md](CHANGELOG.md).
 - **Implantação:** nó único, Linux x86_64/aarch64 para o serviço; macOS/Windows compilam do código. Sem replicação, sharding, criptografia em repouso, transações multi-statement ou uploads retomáveis nesta versão.
 - **Edição community:** banco `default`, conta `admin` e seus tokens, armazenamento interno de binários, 4QL completa, grafo, descoberta, evidência, API HTTP, backup/restore, export/import. Uma edição avançada com recursos adicionais é distribuída separadamente; veja [NOTICE](NOTICE).
 

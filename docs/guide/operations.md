@@ -21,7 +21,7 @@ Order of increasing priority: TOML file (`--config`), flags (`--port 16181`, `--
 | `max_document_size` | `16777216` | bytes |
 | `default_language` | `en-US` | server log messages and clients that do not choose |
 | `log_level` / `log_format` | `info` / `text` | `json` for log collectors |
-| `tls_cert`, `tls_key` | — | PEM files |
+| `tls_cert`, `tls_key` | - | PEM files |
 | `max_connections` | `64` | extra clients get `SRV-CONN-LIMIT` |
 | `query_timeout_secs` | `30` | not applied to binary transfers |
 | `slow_query_ms` | `1000` | statements above it are logged (target `slow_query`, values replaced by `?`) and listed by `SHOW SLOW` (admin; only passwords hidden) |
@@ -30,7 +30,7 @@ Order of increasing priority: TOML file (`--config`), flags (`--port 16181`, `--
 | `max_result_rows` | `100000` | |
 | `shutdown_grace_secs` | `10` | |
 | `workers` | `0` (all cores) | CPU worker threads |
-| `http_port` | — (off) | HTTP API; suggested `16181` |
+| `http_port` | - (off) | HTTP API; suggested `16181` |
 | `http_max_upload_bytes` | `1073741824` | largest `POST /v1/uploads`; TCP transfers have no limit |
 | `http_upload_ttl_secs` | `3600` | unused uploads are deleted after this; at most `31536000` (one year) |
 

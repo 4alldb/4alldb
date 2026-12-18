@@ -26,7 +26,7 @@
 
 **The right database for AI evidence and pattern discovery: your source file, its meaning, its relationships and its metadata, stored as one atomic record.**
 
-4allDB is a self-contained, single-node database server for AI engineers and developers building retrieval-augmented applications, GraphRAG, agent memory and auditable knowledge systems. Each **record** is an atomic four-part unit — JSON document (**D**), semantic note and built-in vectors (**V**), property graph (**G**) and an optional binary file (**B**) — queried by one language, **4QL**, over TCP or HTTP.
+4allDB is a self-contained, single-node database server for AI engineers and developers building retrieval-augmented applications, GraphRAG, agent memory and auditable knowledge systems. Each **record** is an atomic four-part unit: JSON document (**D**), semantic note and built-in vectors (**V**), property graph (**G**) and an optional binary file (**B**), all queried by one language, **4QL**, over TCP or HTTP.
 
 No external vector database. No separate graph database. No object-store glue. No embedding API. No cloud dependency.
 
@@ -34,11 +34,11 @@ No external vector database. No separate graph database. No object-store glue. N
 
 | The problem in a typical AI stack | How 4allDB solves it |
 |---|---|
-| Metadata in one store, embeddings in a vector DB, relationships in a graph DB, files in an object store, plus a pipeline to keep them in sync — each write has multiple failure modes. | **One record, one atomic write.** D, V, G and B are committed together; if any part fails, nothing is stored. One server, one query language, one backup. |
+| Metadata in one store, embeddings in a vector DB, relationships in a graph DB, files in an object store, plus a pipeline to keep them in sync: each write has multiple failure modes. | **One record, one atomic write.** D, V, G and B are committed together; if any part fails, nothing is stored. One server, one query language, one backup. |
 | Embeddings depend on an external API, cost per token and drift when the provider changes. | **Built-in multilingual embedding model on CPU, offline.** No network, no API keys. Vectors carry the model version; `REINDEX` migrates, and old vectors are never silently mixed (`VEC-STALE-MODEL`). |
 | RAG answers are hard to trust: citations stop at a chunk ID, and there is no way to prove what was retrieved or that it existed. | **Grounded retrieval plus verifiable evidence.** `ingest` keeps file and page metadata; every record write appends a Merkle leaf; signed checkpoints (ML-DSA-65) and `PROVE` bundles can be checked offline with `4alldb verify`. |
 | Structured filters, semantic search, graph traversal and file attributes need four query languages and middleware. | **One 4QL statement combines them:** `DOC.*` filters, `NOTE NEAR` hybrid search, `GRAPH MATCH` traversal, `BINARY.*`/`META.*` conditions, with `EXPLAIN` and stable error codes. |
-| PDFs, images, audio and archives enter as opaque blobs; metadata lives somewhere else. | **Streaming binary layer with automatic metadata.** FastCDC chunks, BLAKE3 verification, zstd, deduplication, range reads — and extracted metadata injected into D, V and G automatically. |
+| PDFs, images, audio and archives enter as opaque blobs; metadata lives somewhere else. | **Streaming binary layer with automatic metadata.** FastCDC chunks, BLAKE3 verification, zstd, deduplication, range reads, and extracted metadata injected into D, V and G automatically. |
 | Agent tool calls fail with inconsistent text errors and non-deterministic output. | **Agent-ready contract:** JSON output with the same content as text, stable error codes with line/column/fragment/hint, parameters, `HELP`/`DESCRIBE`, cancelable queries, HTTP API with an OpenAPI contract, and a documented wire protocol. |
 | Self-hosting or air-gapped deployment means a heavy stack of services. | **One small binary.** Measured 16.9 MB server including the embedding table, idle memory below 64 MiB, startup under 1 s, loopback by default, TLS with hybrid post-quantum key exchange. |
 
@@ -50,7 +50,7 @@ No external vector database. No separate graph database. No object-store glue. N
 - **Auditors, compliance and forensic teams:** append-only evidence log, signed checkpoints, record/find/absence proofs verified offline, and an explicit claim boundary (evidence proves existence/absence, not truth).
 - **Self-hosted, offline and privacy-sensitive environments:** CPU-only embeddings, no external services, single-node deployment under systemd.
 
-**When not to use it:** 4allDB is not a distributed OLTP/OLAP cluster, a drop-in replacement for PostgreSQL or a multi-statement transaction engine. Version 0.4.2 is single-node, has no replication/sharding, no encryption at rest and no multi-statement transactions — see [limits and non-goals](docs/guide/operations.md#limits-of-version-1) and [operations](docs/guide/operations.md).
+**When not to use it:** 4allDB is not a distributed OLTP/OLAP cluster, a drop-in replacement for PostgreSQL or a multi-statement transaction engine. Version 0.4.3 is single-node, has no replication/sharding, no encryption at rest and no multi-statement transactions: see [limits and non-goals](docs/guide/operations.md#limits-of-version-1) and [operations](docs/guide/operations.md).
 
 ## The record model
 
@@ -58,10 +58,10 @@ A 4allDB **record** is the tuple **(D, V, G, B)**:
 
 | Part | What it holds | Written by |
 |---|---|---|
-| **D — document** | Schemaless JSON object (RFC 8259), up to 16 MiB by default. Dot-path filtering, secondary/unique indexes. Top-level `_` keys are reserved (`_id`, `_created`, `_updated`, `_version`, `_binary`). | User |
-| **V — vectors** | A free-text **note** (UTF-8, up to 1 MiB) split into passages of ~200 words with overlap; the built-in model generates one 256-d vector per passage. `NOTE NEAR` scores each record by its best passage. | User writes the note; 4allDB computes vectors |
-| **G — graph** | Cypher text whose anchor is `self` (`Record` node). Nodes/relationships are owned by the record or shared via `MERGE`; other records can traverse but not modify them. Without `GRAPH`, a generated graph is written automatically. | User and/or 4allDB |
-| **B — binary** | Zero or one file of any size: streamed, chunked (FastCDC 1/4/16 MiB), BLAKE3-verified, zstd-compressed (`none`/`fast`/`balanced`/`high`/`ultra`), deduplicated by chunk, range-readable. Metadata is extracted into `_binary`, note passages and graph nodes. | User uploads; 4allDB stores and enriches |
+| **D: document** | Schemaless JSON object (RFC 8259), up to 16 MiB by default. Dot-path filtering, secondary/unique indexes. Top-level `_` keys are reserved (`_id`, `_created`, `_updated`, `_version`, `_binary`). | User |
+| **V: vectors** | A free-text **note** (UTF-8, up to 1 MiB) split into passages of ~200 words with overlap; the built-in model generates one 256-d vector per passage. `NOTE NEAR` scores each record by its best passage. | User writes the note; 4allDB computes vectors |
+| **G: graph** | Cypher text whose anchor is `self` (`Record` node). Nodes/relationships are owned by the record or shared via `MERGE`; other records can traverse but not modify them. Without `GRAPH`, a generated graph is written automatically. | User and/or 4allDB |
+| **B: binary** | Zero or one file of any size: streamed, chunked (FastCDC 1/4/16 MiB), BLAKE3-verified, zstd-compressed (`none`/`fast`/`balanced`/`high`/`ultra`), deduplicated by chunk, range-readable. Metadata is extracted into `_binary`, note passages and graph nodes. | User uploads; 4allDB stores and enriches |
 
 **Atomicity:** storing one record is all-or-nothing. If the document, note, graph or binary fails validation or storage, nothing is stored. Multiple records in one `INSERT` are atomic as a batch. Record IDs are time-ordered **UUIDv7**.
 
@@ -135,7 +135,7 @@ Exit codes: `0` ok, `1` statement error (JSON error on stdout), `2` connection/u
 
 - Idempotent by BLAKE3 file hash: running again only loads what changed; interrupted loads are completed.
 - PDF text via `pdftotext`; `--ocr` reads scanned pages with `pdftoppm` + `tesseract`.
-- `search --mode hybrid|lexical|vector` — use `lexical` for names and identifiers, `vector` for meaning only.
+- `search --mode hybrid|lexical|vector`: use `lexical` for names and identifiers, `vector` for meaning only.
 
 ### Agents over HTTP
 
@@ -168,7 +168,7 @@ The HTTP API has an [OpenAPI contract](docs/spec/http-api.yaml); other languages
 
 ### Binary layer and source-file evidence
 
-- **Streaming both ways** with bounded memory — files larger than server RAM are supported; `FETCH BINARY ... RANGE a..b` reads only the covering chunks.
+- **Streaming both ways** with bounded memory: files larger than server RAM are supported; `FETCH BINARY ... RANGE a..b` reads only the covering chunks.
 - **Content-defined chunking** (FastCDC), BLAKE3 per chunk and whole file verified on every read, zstd compression with automatic skip of incompressible chunks, reference-counted chunk deduplication, 1 GiB append-only packs and `COMPACT`.
 - **Extractor pipeline** for images (size + EXIF), PDFs (pages/title/author), audio (duration/title/artist/album) and ZIP/TAR (entries) with time/memory limits; a failing extractor never aborts the insert.
 - **Idempotent ingest** of folders with `4alldb ingest`, and grounded `4alldb search` with `file:page` citations.
@@ -219,7 +219,7 @@ Honest note: single durable inserts on the same rotational disk run at ~6/s beca
 
 ## Documentation
 
-Start at the **[documentation hub](docs/README.md)** — reading paths by role, feature map and recipe index.
+Start at the **[documentation hub](docs/README.md)**: reading paths by role, feature map and recipe index.
 
 | Document | Content |
 |---|---|
@@ -238,7 +238,7 @@ Start at the **[documentation hub](docs/README.md)** — reading paths by role, 
 
 ## Current status and limits
 
-- **Version:** 0.4.2 (pre-1.0; storage format 3). Interfaces may still evolve; breaking changes are documented in [CHANGELOG.md](CHANGELOG.md).
+- **Version:** 0.4.3 (pre-1.0; storage format 3). Interfaces may still evolve; breaking changes are documented in [CHANGELOG.md](CHANGELOG.md).
 - **Deployment:** single node, Linux x86_64/aarch64 for the service; macOS/Windows build from source. No replication, sharding, encryption at rest, multi-statement transactions, or resumable uploads in this version.
 - **Community edition:** database `default`, `admin` account and its tokens, internal binary store, full 4QL, graph, discovery, evidence, HTTP API, backup/restore, export/import. An advanced edition with additional capabilities is distributed separately; see [NOTICE](NOTICE).
 

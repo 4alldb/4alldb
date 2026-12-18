@@ -68,7 +68,7 @@ Passwords must always be parameters (`$pw`); a literal secret is accepted with w
 | `warnings` | non-fatal problems: `VEC-STALE-MODEL`, `REC-NOT-FOUND`, `BIN-RANGE-TRUNCATED`, `4QL-HINT-INDEX`, `DRV-SAMPLED`, `I18N-FALLBACK`, … |
 | `summary` | one-line human sentence from `brief` up |
 | `ids` | new record IDs for `INSERT` (UUIDv7) |
-| `columns`, `rows` | tabular result; columns are present at `quiet`/`brief`; `full`/`debug` returns whole records |
+| `columns`, `rows` | tabular result; with `RETURN`, only the requested columns at every verbosity; without `RETURN`, `quiet`/`brief` give IDs/document and `full`/`debug` the whole record |
 | `plan` | access path, indexes and cost (`EXPLAIN`, `debug`) |
 | `extra` | statement-specific data: `dry_run`, `evidence`, `derived`, `model`, `errors`, … |
 
@@ -107,7 +107,7 @@ Every error has a stable `code`, plus `message`, `line`, `column`, `fragment` an
 | Discovery/evidence | `DRV-DISABLED`, `DRV-SAMPLE-SMALL`, `DRV-RULE-NOT-FOUND`, `EVD-DISABLED`, `EVD-NOT-FOUND`, `EVD-TOMBSTONED`, `EVD-SCOPE`, `EVD-PROOF-TOO-LARGE`, `EVD-HASH-MISMATCH` | enable feature, adjust scope, refresh evidence state |
 | Limits/server | `SRV-TIMEOUT`, `SRV-RESULT-LIMIT`, `SRV-STATEMENT-LIMIT`, `SRV-CONN-LIMIT`, `SRV-DISK-FULL`, `SRV-SHUTDOWN` | narrow query, paginate, retry with backoff |
 
-Full list with meanings: [4QL reference — Error codes](4ql-reference.md#25-error-codes).
+Full list with meanings: [4QL reference: Error codes](4ql-reference.md#25-error-codes).
 
 ## Retrieval recipes
 
@@ -122,9 +122,9 @@ FIND IN books
   LIMIT 5;
 ```
 
-- Default `NOTE NEAR` is **HYBRID**: `vector + 2 × lexical²` (so it equals `VECTOR` when no word is shared). Use `MIN SCORE` to drop weak matches (around 0.2–0.3 for short notes; lower for cross-language queries) and `TOP k` to keep the k best records among those matching the rest of the `AND` (default 100). `LIMIT` cuts the final result.
-- **`USING LEXICAL`** uses BM25 and returns only records sharing a word — use it for names, codes, identifiers and exact terminology.
-- **`USING VECTOR`** ranks by cosine of the best passage — use it for concepts and paraphrases, not for verifying that a name exists.
+- Default `NOTE NEAR` is **HYBRID**: `vector + 2 × lexical²` (so it equals `VECTOR` when no word is shared). Use `MIN SCORE` to drop weak matches (around 0.2-0.3 for short notes; lower for cross-language queries) and `TOP k` to keep the k best records among those matching the rest of the `AND` (default 100). `LIMIT` cuts the final result.
+- **`USING LEXICAL`** uses BM25 and returns only records sharing a word: use it for names, codes, identifiers and exact terminology.
+- **`USING VECTOR`** ranks by cosine of the best passage: use it for concepts and paraphrases, not for verifying that a name exists.
 - Query text is embedded once per statement. `NOTE NEAR` over `*` searches collections in parallel.
 - The built-in model is v3 (`potion-multilingual-latin-i8`, 256-d), CPU-only and offline. It handles Latin-script languages (English and Portuguese are measured; cross-language queries work with lower scores). Other scripts match mostly by character parts. Vectors from older models produce `VEC-STALE-MODEL` and are skipped until `REINDEX`.
 
@@ -216,7 +216,7 @@ UPDATE * WHERE DOC.archived = true SET DOC.hidden = true EXPECT 12;    -- commit
 - `GRAPH ... REQUIRE MATCH` turns a missing MATCH target into `4QL-GRAPH-REQUIRED` and stores nothing, instead of storing with `4QL-GRAPH-NO-MATCH`.
 - One statement is atomic; multi-record `INSERT`, mass `UPDATE`/`DELETE` and single-record writes are all-or-nothing.
 - Binaries use `BINARY STREAM` (client reads the local path) or the HTTP upload flow; `FETCH BINARY [RANGE a..b] [TO 'file']`; `UPDATE ... REMOVE BINARY` removes the file and its automatic metadata.
-- Mass writes and `FORCE` emit an audit log line with user, role, kind, collections, affected count and dry-run flag — never the values.
+- Mass writes and `FORCE` emit an audit log line with user, role, kind, collections, affected count and dry-run flag, never the values.
 
 ## Discovery and derived relationships
 
@@ -248,18 +248,18 @@ The response carries the bundle in `extra.evidence`. Persist it and verify offli
 4alldb verify bundle.json --key public_key.txt   # 0 verified, 1 refused, 2 usage
 ```
 
-What evidence commits to: collection, ID, `_version`, timestamps, canonical RFC 8785 JSON, NFC note, owned graph, binary hash/metadata. It does **not** include vectors or the derived layer, and it proves existence/absence — not that content is true, nor that the log holds every record written while evidence was off. `EVIDENCE CHECK` recomputes every hash and the whole tree; `EVIDENCE CHECKPOINT` (admin) signs the current root. Keep the evidence key outside `BACKUP` (the backup does not include it). Details: [4QL reference — Evidence](4ql-reference.md#29-evidence), [operations — Evidence key](operations.md#evidence-key).
+What evidence commits to: collection, ID, `_version`, timestamps, canonical RFC 8785 JSON, NFC note, owned graph, binary hash/metadata. It does **not** include vectors or the derived layer, and it proves existence/absence, not that content is true, nor that the log holds every record written while evidence was off. `EVIDENCE CHECK` recomputes every hash and the whole tree; `EVIDENCE CHECKPOINT` (admin) signs the current root. Keep the evidence key outside `BACKUP` (the backup does not include it). Details: [4QL reference: Evidence](4ql-reference.md#29-evidence), [operations: Evidence key](operations.md#evidence-key).
 
 ## Cancellation, timeouts and limits
 
-- `Client::query_cancellable` (Rust) and Ctrl-C in the CLI send `CANCEL`; a running `FIND`/`CYPHER` answers `SRV-CANCELLED` immediately and the connection stays usable. Other statements stop at the next check and answer with their real outcome — a write may already have committed; read `status` and `counts`.
+- `Client::query_cancellable` (Rust) and Ctrl-C in the CLI send `CANCEL`; a running `FIND`/`CYPHER` answers `SRV-CANCELLED` immediately and the connection stays usable. Other statements stop at the next check and answer with their real outcome: a write may already have committed; read `status` and `counts`.
 - A client disconnect cancels a running statement; closing an HTTP request cancels it too.
 - Defaults (configurable): statement ≤ 1 MiB, document ≤ 16 MiB with 10,000 fields and depth 64, note ≤ 1 MiB, result ≤ 100,000 rows, query timeout 30 s, graph ≤ 10,000 created elements, variable path ≤ 10 hops, `MAX` default 1,000, `TOP` default 100. See [Limits and defaults](4ql-reference.md#26-limits-and-defaults).
 - Binary transfers are bounded-memory streams; HTTP uploads have TTL and size caps. `SHOW SLOW` lists slow statements with secrets redacted; the journal masks values unless `slow_query_literals` is enabled (passwords are always hidden).
 
 ## Practical tips
 
-- Use `VERBOSITY quiet` for IDs only, `brief` for selected columns, `full` for whole records, `debug` for plans/timings.
+- Use `VERBOSITY quiet` for count and IDs (or the `RETURN` fields without summary), `brief` for selected columns, `full` for whole records or expanded `RETURN` fields, `debug` for plans/timings.
 - Use `--json` or HTTP for agents; parse `status`, `counts`, `warnings`, `rows`, `extra`; branch on `code`.
 - Prefer `ORDER BY ID` when paginating with `SKIP`; without it order is only stable within one collection/query.
 - Use `NOTE NEAR ... USING LEXICAL` for exact names and identifiers, `USING HYBRID` as default, `USING VECTOR` for pure meaning.
@@ -269,7 +269,7 @@ What evidence commits to: collection, ID, `_version`, timestamps, canonical RFC 
 
 ## Related documents
 
-- [4QL reference](4ql-reference.md) — all statements, conditions, error codes, limits, evidence, discovery
+- [4QL reference](4ql-reference.md): all statements, conditions, error codes, limits, evidence, discovery
 - [HTTP API contract](../spec/http-api.yaml) · [Wire protocol](../spec/protocol.md)
-- [Operations](operations.md) — configuration, TLS, HTTP API, backup/restore, limits
+- [Operations](operations.md): configuration, TLS, HTTP API, backup/restore, limits
 - [Documentation hub](../README.md)

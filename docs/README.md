@@ -83,7 +83,7 @@ Everything is reachable through **4QL**, one statement language with parameters 
 | Run an agent over HTTP | `POST /v1/query` with `Authorization: Bearer $TOKEN` and `{"text":"…","params":{…}}` | [Agents guide](guide/agents.md), [OpenAPI](spec/http-api.yaml) |
 | Backup/restore/verify | `BACKUP TO '/backups/dir'`; offline `4alldbd restore --from … --data-dir …` | [Operations](guide/operations.md#backup-and-restore) |
 
-## What 4allDB is not (v0.4.2)
+## What 4allDB is not (v0.4.3)
 
 - Not a distributed database: single node, no replication or sharding.
 - Not a multi-statement transaction engine: each statement is atomic, including multi-record `INSERT` and mass writes, but there is no `BEGIN … COMMIT`.
@@ -92,7 +92,7 @@ Everything is reachable through **4QL**, one statement language with parameters 
 - Not a general OLTP/OLAP warehouse or a substitute for PostgreSQL.
 - The community edition has a single `default` database and the `admin` account with API tokens; an advanced edition with extra capabilities is distributed separately.
 
-See [Operations — limits](guide/operations.md#limits-of-version-1) and [Benchmarks — targets not met](benchmarks.md#targets-not-reached-with-reasons).
+See [Operations: limits](guide/operations.md#limits-of-version-1) and [Benchmarks: targets not met](benchmarks.md#targets-not-reached-with-reasons).
 
 ## Public documentation index
 

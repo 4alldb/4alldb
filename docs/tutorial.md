@@ -1,4 +1,4 @@
-# Tutorial — 4allDB do zero ao uso real
+# Tutorial: 4allDB do zero ao uso real
 
 Guia prático em português para usar o 4allDB pelo terminal, do primeiro registro até ingestão de arquivos, descoberta de padrões e evidência verificável. Cada passo é verificável. Referências completas em [README.pt-BR.md](../README.pt-BR.md), [guia para agentes](guide/agents.md) e [referência 4QL](guide/4ql-reference.md).
 
@@ -6,16 +6,16 @@ Guia prático em português para usar o 4allDB pelo terminal, do primeiro regist
 
 Um **registro** do 4allDB guarda quatro coisas juntas, de forma atômica:
 
-- **D** — documento JSON estruturado, sem schema;
-- **V** — uma **nota** em texto livre; o 4allDB gera os vetores com o modelo de embedding embutido (CPU, offline, `potion-multilingual-latin-i8`, 256 dimensões);
-- **G** — grafo de propriedades escrito em Cypher, ancorado em `self`;
-- **B** — arquivo binário opcional de qualquer tamanho, em stream, com deduplicação e metadados automáticos.
+- **D**: documento JSON estruturado, sem schema;
+- **V**: uma **nota** em texto livre; o 4allDB gera os vetores com o modelo de embedding embutido (CPU, offline, `potion-multilingual-latin-i8`, 256 dimensões);
+- **G**: grafo de propriedades escrito em Cypher, ancorado em `self`;
+- **B**: arquivo binário opcional de qualquer tamanho, em stream, com deduplicação e metadados automáticos.
 
 Tudo é consultado por uma linguagem só, a **4QL**, pela porta **16180** (TCP) ou pela API HTTP opcional.
 
 ---
 
-## Passo 1 — instalar e iniciar
+## Passo 1: instalar e iniciar
 
 Instalação no sistema (systemd; requer Linux x86_64/aarch64, Rust 1.100+ e compilador C):
 
@@ -34,7 +34,7 @@ FOURALLDB_ADMIN_PASSWORD='uma-senha-forte-qualquer' target/release/4alldbd --dat
 
 O servidor escuta em `127.0.0.1:16180` por padrão. No primeiro start, `FOURALLDB_ADMIN_PASSWORD` define a senha da conta `admin`; depois disso a variável é ignorada.
 
-## Passo 2 — conectar
+## Passo 2: conectar
 
 ```bash
 export FOURALLDB_PASSWORD='uma-senha-forte-qualquer'
@@ -52,7 +52,7 @@ Variáveis de ambiente úteis:
 
 No shell interativo, `\?` lista os comandos (`\l`, `\d [coleção]`, `\c [coleção]`, `\x`, `\json`, `\text`, `\lang pt-BR`, `\timing`, `\conninfo`, `\v`). Ctrl-C cancela uma consulta em execução sem derrubar a conexão. Para scripts e agentes, use o modo de execução única: `4alldb --user admin --json -c "..."` (códigos de saída 0 ok, 1 erro de statement, 2 erro de conexão/uso).
 
-## Passo 3 — criar uma coleção e inserir D + V + G
+## Passo 3: criar uma coleção e inserir D + V + G
 
 ```sql
 CREATE COLLECTION books;
@@ -74,9 +74,9 @@ INSERT INTO books
 - `GRAPH` é Cypher entre `$$...$$`; `self` é o nó-âncora do registro (obrigatório referenciar `self`). Sem `GRAPH`, um grafo gerado é criado automaticamente.
 - O ID retornado é um **UUIDv7** (36 caracteres, ordenado no tempo).
 
-Confirme com `GET FROM books ID '<uuid-v7>' VERBOSITY full;` — aparecem documento, nota, grafo e metadados.
+Confirme com `GET FROM books ID '<uuid-v7>' VERBOSITY full;`: aparecem documento, nota, grafo e metadados.
 
-## Passo 4 — inserir com binário e ver os metadados automáticos
+## Passo 4: inserir com binário e ver os metadados automáticos
 
 Prepare um arquivo qualquer (por exemplo, `cover.jpg`) e anexe:
 
@@ -104,7 +104,7 @@ FETCH BINARY FROM books ID '<uuid-v7>' RANGE 0..1048575 TO 'parte.jpg';
 
 O download por faixa lê apenas os chunks necessários. Um binário corrompido é detectado pelo hash na leitura.
 
-## Passo 5 — buscar por documento, nota, grafo e binário
+## Passo 5: buscar por documento, nota, grafo e binário
 
 ```sql
 FIND IN books
@@ -128,7 +128,7 @@ Para consultar o grafo diretamente:
 CYPHER $$ MATCH (b:Book)-[:WRITTEN_BY]->(a:Author) RETURN a.name, count(b) AS total ORDER BY total DESC $$;
 ```
 
-## Passo 6 — índices, diagnóstico e sessão
+## Passo 6: índices, diagnóstico e sessão
 
 ```sql
 CREATE INDEX ON books (year);
@@ -141,7 +141,7 @@ HELP FIND;           -- sintaxe e exemplo de cada comando
 
 Idioma das mensagens: `SET LANGUAGE 'pt-BR';` ou `4alldb --lang pt-BR`. Palavras-chave, códigos de erro, campos JSON e rótulos de grafo nunca mudam com o idioma.
 
-## Passo 7 — atualizar, apagar e escrita em massa com segurança
+## Passo 7: atualizar, apagar e escrita em massa com segurança
 
 ```sql
 -- Simulação: em UMA coleção, UPDATE/DELETE com WHERE/ID aplicam de imediato.
@@ -163,7 +163,7 @@ UPDATE books ID '<uuid-v7>' IF VERSION 1 SET DOC.rating = 5;
 - Escritas multi-coleção/massa emitem linha de auditoria (sem os valores).
 - Elementos do grafo criados por um registro pertencem a ele; outros registros podem referenciar, não alterar (`4QL-GRAPH-OWNERSHIP`). `GRAPH WRITE` cria/edita elementos livres: sem `EXPECT` é simulação.
 
-## Passo 8 — buscar dentro de arquivos (ingestão + citação)
+## Passo 8: buscar dentro de arquivos (ingestão + citação)
 
 ```bash
 4alldb --user admin ingest ~/manuais --collection manuais --dry-run   # inspeciona sem gravar
@@ -174,7 +174,7 @@ UPDATE books ID '<uuid-v7>' IF VERSION 1 SET DOC.rating = 5;
 - PDF, TXT e MD viram **um registro por página** com `DOC.source.{name,path,hash}`, `DOC.page`, `DOC.pages`, `DOC.records`; a nota é o texto da página; o binário original fica anexado ao primeiro registro. Outros arquivos viram um registro com o binário.
 - Idempotente pelo hash BLAKE3: repetir só carrega o que mudou; carga interrompida é completada; arquivo alterado no mesmo caminho substitui o antigo.
 - `--ocr` lê páginas digitalizadas com `pdftoppm` + `tesseract`; `--no-binary` não envia o original; `--quiet` silencia o progresso.
-- `search --mode hybrid|lexical|vector` — use `lexical` para nomes e identificadores.
+- `search --mode hybrid|lexical|vector`: use `lexical` para nomes e identificadores.
 
 Busca combinada nos arquivos ingeridos:
 
@@ -186,7 +186,7 @@ FIND IN manuais
   ORDER BY SCORE DESC LIMIT 5;
 ```
 
-## Passo 9 — descoberta de padrões e relações
+## Passo 9: descoberta de padrões e relações
 
 ```sql
 DISCOVER ON books KIND entity;        -- campos que repetem e podem virar nós
@@ -201,7 +201,7 @@ RELATED TO books ID '<uuid-v7>' TOP 5;
 - `WITH DERIVED` usa a camada derivada (cache reconstruível) só durante a consulta; `SHOW GRAPH RULES`, `DERIVE STATUS`, `DERIVE REBUILD` controlam regras.
 - Campos com aparência de credencial são protegidos: `MARK SECRET`, `UNMARK SECRET`, `SHOW SECRETS` (nunca mostram valores).
 
-## Passo 10 — evidência verificável
+## Passo 10: evidência verificável
 
 ```sql
 EVIDENCE STATUS;      -- tree_size, checkpoints, chave pública (extra.evidence.public_key)
@@ -222,7 +222,7 @@ Cada escrita/atualização/exclusão acrescenta uma folha ao log de Merkle appen
 
 A evidência prova existência/ausência do conteúdo registrado, não que o conteúdo seja verdadeiro nem cobre o que foi escrito com evidência desligada. Vetores e camada derivada ficam fora do hash do registro.
 
-## Passo 11 — API HTTP para agentes
+## Passo 11: API HTTP para agentes
 
 Habilite a porta em `/etc/4alldb.conf` (ou `--config`):
 
@@ -242,7 +242,7 @@ curl -sS -H "Authorization: Bearer $FOURALLDB_TOKEN" -H 'Content-Type: applicati
 
 A API é sem estado, usa a mesma 4QL, o mesmo JSON e os mesmos códigos de erro do TCP. Contrato em [docs/spec/http-api.yaml](spec/http-api.yaml); outras linguagens podem implementar o [protocolo de frames](spec/protocol.md).
 
-## Passo 12 — operação: backup, manutenção e serviço
+## Passo 12: operação: backup, manutenção e serviço
 
 ```sql
 STATS;
@@ -267,7 +267,7 @@ sudo systemctl start 4alldbd
 
 | Sintoma | Causa e saída |
 |---|---|
-| `4QL-EXPECT-MISMATCH` | a contagem real divergiu do `EXPECT`; nada foi gravado — ajuste e repita |
+| `4QL-EXPECT-MISMATCH` | a contagem real divergiu do `EXPECT`; nada foi gravado; ajuste e repita |
 | `4QL-UNSAFE-DELETE` / `4QL-UNSAFE-UPDATE` | falta `ID`/`WHERE`/`ALL`; adicione alvo |
 | `4QL-EXPECT-MISMATCH` em multi-coleção | sem `EXPECT` era simulação; veja `extra.dry_run` e reenvie com `EXPECT n` |
 | `GRF-FORBIDDEN` | alvo é âncora ou rótulo/tipo reservado (`Record`, `Binary`, `MediaType`, `HAS_BINARY`, `OF_TYPE`); `FORCE` não contorna |

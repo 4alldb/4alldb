@@ -1,8 +1,13 @@
 # Changelog
 
+## [0.4.3] - 2026-12-18
+
+### Changed
+- `RETURN` now selects the returned columns at every verbosity level (`quiet`, `brief`, `full`, `debug` and the shell `\x` toggle): rows carry only the requested projections. Only when `RETURN` is omitted do `full`/`debug` return every part of the record; `quiet` keeps count and record IDs. Expanded text renders projected record rows as blocks, so long fields such as `NOTE` are no longer truncated (FR-49, FR-50).
+
 All notable changes of the 4alldb community edition. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: `0.MINOR` while the storage format (see docs/spec) evolves within a series.
 
-## [0.4.2] — 2026-12-17
+## [0.4.2] - 2026-12-17
 
 ### Added
 - `4alldb ingest` canonicalization and fingerprints (`PIPELINE_VERSION = 2`): NFC notes, NFKC/folded canonical text, base64/data-URI and ligature cleanup, markdown/TXT segmentation with distinct page numbers, and `DOC.ingest.{version,extractor,mode,quality,text_hash,doc_hash,boilerplate_removed}` metadata (`source.raw_hash` keeps the byte hash).
@@ -19,12 +24,12 @@ All notable changes of the 4alldb community edition. Format follows [Keep a Chan
 - Binary attachments accompany every ingested file, including binary-only formats.
 - `--database default` no longer sends `USE` on community servers.
 
-## [0.4.1] — 2026-12-16
+## [0.4.1] - 2026-12-16
 
 ### Changed
-- CLI `4alldb --help` rewritten in the `psql --help` style: a program header, a `Usage:` block with the four invocation forms (`statements`, `ingest`, `search`, `verify`), options grouped in `General options:`, `Connection options:`, `Output options:` and `Ingest options:` with a fixed description column, plus `Environment:` and `Exit codes:` — in en-US and pt-BR. The e2e test covers the structure, every documented flag and env var, the alignment column and the absence of ANSI escapes. (Merged from branch `feat/cli-psql-help`, commit 21e812b.)
+- CLI `4alldb --help` rewritten in the `psql --help` style: a program header, a `Usage:` block with the four invocation forms (`statements`, `ingest`, `search`, `verify`), options grouped in `General options:`, `Connection options:`, `Output options:` and `Ingest options:` with a fixed description column, plus `Environment:` and `Exit codes:`, all in en-US and pt-BR. The e2e test covers the structure, every documented flag and env var, the alignment column and the absence of ANSI escapes. (Merged from branch `feat/cli-psql-help`, commit 21e812b.)
 
-## [0.4.0] — 2026-12-16
+## [0.4.0] - 2026-12-16
 
 ### Added
 - Storage data format 3 and the change queue of the derived layer (ADR-0040).
@@ -43,7 +48,7 @@ All notable changes of the 4alldb community edition. Format follows [Keep a Chan
 ### Known
 - Insert overhead with evidence and derivation measured at +19.4% (NFR-12 not met); `derive` stays `suggest`.
 
-## [0.3.0] — 2026-12-14
+## [0.3.0] - 2026-12-14
 
 ### Added
 - HTTP API v1 beside the TCP protocol (`hyper`), specified in `docs/spec/http-api.yaml`.
@@ -55,17 +60,17 @@ All notable changes of the 4alldb community edition. Format follows [Keep a Chan
 ### Docs
 - Contributor License Agreement published.
 
-## [0.2.0] — 2026-12-14
+## [0.2.0] - 2026-12-14
 
 ### Changed
 - Release housekeeping: stale entries dropped from the fuzz lockfile and the extract fuzz target fixed.
 
-## [0.1.1] — 2026-12-13
+## [0.1.1] - 2026-12-13
 
 ### Added
 - First public publication of the community edition (AGPL-3.0-only).
 
-## [0.1.0] — 2026-12-09
+## [0.1.0] - 2026-12-09
 
 First release.
 

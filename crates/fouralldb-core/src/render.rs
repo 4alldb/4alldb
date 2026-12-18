@@ -254,7 +254,7 @@ pub fn response_text_w(o: &Outcome, lang: Lang, width: Option<usize>) -> String 
     // True when rows were printed above, so the summary gets its own paragraph.
     let mut block = false;
     match o.verbosity {
-        Verbosity::Quiet => {
+        Verbosity::Quiet if !o.record_rows || o.columns == ["id"] => {
             let n = o.ids.len();
             out.push_str(&format!(
                 "{n} {}: {}\n",
@@ -263,7 +263,8 @@ pub fn response_text_w(o: &Outcome, lang: Lang, width: Option<usize>) -> String 
             ));
         }
         Verbosity::Full | Verbosity::Debug
-            if o.columns.first().is_some_and(|c| c == "id") && o.columns.len() > 1 =>
+            if o.record_rows
+                || (o.columns.first().is_some_and(|c| c == "id") && o.columns.len() > 1) =>
         {
             block = true;
             for (n, r) in o.rows.iter().enumerate() {
@@ -279,6 +280,12 @@ pub fn response_text_w(o: &Outcome, lang: Lang, width: Option<usize>) -> String 
                             out.push_str(&format!("{c}:\n"));
                             for line in serde_json::to_string_pretty(&v).unwrap_or_default().lines()
                             {
+                                out.push_str(&format!("  {line}\n"));
+                            }
+                        }
+                        Value::String(s) if s.contains('\n') => {
+                            out.push_str(&format!("{c}:\n"));
+                            for line in s.lines() {
                                 out.push_str(&format!("  {line}\n"));
                             }
                         }

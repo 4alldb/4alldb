@@ -7,7 +7,7 @@ Formal grammar: [docs/spec/4ql.ebnf](../spec/4ql.ebnf) (ISO 14977).
 Wire protocol: [docs/spec/protocol.md](../spec/protocol.md). Cypher subset: [docs/spec/cypher-subset.md](../spec/cypher-subset.md).
 Guide for AI agents: [docs/guide/agents.md](agents.md). Operations: [docs/guide/operations.md](operations.md).
 
-Version 1 — 2026-12-09.
+Version 1: 2026-12-09.
 
 ## Contents
 
@@ -205,7 +205,7 @@ A `GRAPH` you write must reference `self`, or the statement is refused. Without 
 |---|---|
 | the collection name | label on `self` (only when you set no label) |
 | a DOC string, or list item, that is the ID of an existing record | `(self)-[:REFERS_TO {field}]->(that record)` |
-| a list of 1–20 short texts, or a short text in a field such as `author`/`autor`, `category`/`categoria`, `city`/`cidade`, `publisher`/`editora` | `(self)-[:HAS_<FIELD>]->(:Entity {key, path})`, the key without accents or case |
+| a list of 1-20 short texts, or a short text in a field such as `author`/`autor`, `category`/`categoria`, `city`/`cidade`, `publisher`/`editora` | `(self)-[:HAS_<FIELD>]->(:Entity {key, path})`, the key without accents or case |
 | an `http(s)` URL (without credentials) | `(self)-[:LINKS_TO]->(:Domain {host})` |
 | the language of the note, when clear | `(self)-[:IN_LANGUAGE]->(:Language {code})` |
 
@@ -263,7 +263,7 @@ FIND IN * WHERE DOC.tags CONTAINS 'science fiction'
 FIND <kind> [WHERE <condition>] [RETURN <items>] [ORDER BY <item>] [SKIP <n>] [LIMIT <n>]
 ```
 
-`<kind>` — `COLLECTIONS`, `BINARIES`, `INDEXES`, `NODES`, `RELATIONSHIPS`, `PASSAGES`, `CHUNKS` — reads one system table instead of records (FR-74, FR-78). These words are contextual: a collection may be named `binaries` without conflict. The statement is read-only and needs the `read` role.
+`<kind>`: `COLLECTIONS`, `BINARIES`, `INDEXES`, `NODES`, `RELATIONSHIPS`, `PASSAGES`, `CHUNKS`. It reads one system table instead of records (FR-74, FR-78). These words are contextual: a collection may be named `binaries` without conflict. The statement is read-only and needs the `read` role.
 
 | Kind | Columns |
 |---|---|
@@ -374,7 +374,7 @@ FETCH BINARY FROM books ID $id RANGE 0..1048576 TO 'cover_part.jpg';
 GRAPH WRITE <cypher|$$cypher$$|$param> [EXPECT <n>] [MAX <n>] [FORCE]
 ```
 
-Runs a Cypher write statement outside a record insert or update — for maintenance and for links between records (FR-72). The statement creates its own anchor only when it starts with `CREATE`/`MERGE` on `self`; otherwise it edits the elements it owns.
+Runs a Cypher write statement outside a record insert or update, for maintenance and for links between records (FR-72). The statement creates its own anchor only when it starts with `CREATE`/`MERGE` on `self`; otherwise it edits the elements it owns.
 
 | Element | Effect |
 |---|---|
@@ -507,7 +507,7 @@ Frees the chunks that no record references and the entries left by deleted recor
 
 ### SHOW SLOW
 
-`SHOW SLOW` (admin) lists the last 100 statements slower than `slow_query_ms` — time, `elapsed_ms`, statement with passwords hidden — newest first. `STATS` keeps counting them. The server journal also replaces every value with `?` unless `slow_query_literals` is true.
+`SHOW SLOW` (admin) lists the last 100 statements slower than `slow_query_ms`: time, `elapsed_ms`, statement with passwords hidden, newest first. `STATS` keeps counting them. The server journal also replaces every value with `?` unless `slow_query_literals` is true.
 
 ### HELP
 
@@ -528,7 +528,7 @@ HELP GRAPH WRITE;
 
 ## 19. Conditions
 
-A condition combines four sources — the document, the note, the graph and the record identity — with `NOT`, `AND`, `OR` and parentheses. Precedence: `NOT` binds tighter than `AND`, which binds tighter than `OR`.
+A condition combines four sources (the document, the note, the graph and the record identity) with `NOT`, `AND`, `OR` and parentheses. Precedence: `NOT` binds tighter than `AND`, which binds tighter than `OR`.
 
 | Form | Meaning |
 |---|---|
@@ -576,7 +576,7 @@ FIND IN books WHERE ID = '018f3c2e-7a41-7c3b-9d52-4e8a1b6f0c27';
 | `COLLECTION` | the collection of the row; present in multi-scope results |
 | `OWNER` | the owner of the row (`FIND` kinds) |
 
-`RETURN` selects columns only in `quiet` and `brief`. In `full` and `debug` every row carries `id`, `doc`, `note` (text and passages), `graph`, `binary` and `score`, whatever `RETURN` says. The shell command `\x` sends `full` with each statement, so it overrides `SET VERBOSITY brief`; turn it off with `\x` to get only the requested columns.
+`RETURN` selects the columns at every verbosity level: with `RETURN`, each row carries only the requested projections (`quiet` suppresses the summary; `brief` renders a table; `full`/`debug` render expanded record blocks without truncating long values, and `debug` still adds the plan). Only when `RETURN` is omitted do `full` and `debug` return every part (`id`, `doc`, `note`, `graph`, `binary`, `score`); `quiet` then returns the count and record IDs. The shell command `\x` sends `full` with each statement: with `RETURN` it shows the requested fields expanded; without `RETURN` it returns whole records.
 
 `ORDER BY` accepts a document path, `META.path`, `BINARY.field`, `SCORE`, `ID` and `COLLECTION`, each optionally followed by `ASC` (default) or `DESC`. Values of different types are ordered by type; `null` sorts last. `SKIP` and `LIMIT` take a non-negative integer or a parameter.
 
@@ -610,7 +610,7 @@ FIND IN books RETURN SCORE ORDER BY SCORE DESC SKIP 20 LIMIT 20;
 | Atomicity | One transaction for the whole statement |
 | Refused actions | `BINARY STREAM` (`4QL-SCOPE-STREAM`) and writes to `_` keys (`4QL-DOC-RESERVED-KEY`) |
 | Vector search | `NOTE NEAR` over `*` embeds the query once and searches each collection in parallel; collections with only old-model vectors are skipped with a `VEC-STALE-MODEL` warning |
-| Audit | Mass statements and `FORCE` writes are written to the `tracing` target `audit` with user, role, kind, dry-run and affected count — never the values |
+| Audit | Mass statements and `FORCE` writes are written to the `tracing` target `audit` with user, role, kind, dry-run and affected count, never the values |
 
 ```sql
 FIND IN * WHERE NOTE NEAR 'desert planet' MIN SCORE 0.3 RETURN DOC.title, COLLECTION, SCORE LIMIT 20;
@@ -681,9 +681,9 @@ Statements about other databases, users and roles are part of the enterprise edi
 
 | Level | Content |
 |---|---|
-| `quiet` | count and record IDs |
+| `quiet` | count and record IDs; with `RETURN`, only the requested fields (no summary) |
 | `brief` (default) | the requested fields plus a one-line summary |
-| `full` | document, note passages, owned graph data, binary metadata |
+| `full` | with `RETURN`, the requested fields expanded without truncation; without it, document, note passages, owned graph data, binary metadata |
 | `debug` | `full` plus the plan, the time of each step, the scores and the indexes used |
 
 Every response carries, at every level:
@@ -845,7 +845,7 @@ The shell reads multi-line input until `;` and treats an empty line on a complet
 | `\?`, `help` | list the shell commands |
 | `\l` | list collections |
 | `\d` | list collections; `\d name` describes a collection |
-| `\x` | toggle expanded output (sends `VERBOSITY full`, so `RETURN` is ignored while it is on) |
+| `\x` | toggle expanded output (sends `VERBOSITY full`; with `RETURN`, only the requested fields expanded; without `RETURN`, whole records) |
 | `\json`, `\text` | change the output format |
 | `\lang <tag>` | change the message language |
 | `\i <file>` | run the statements of a file |
@@ -933,7 +933,7 @@ SHOW SECRETS [ON <collection>]
 | `text` | long text: it belongs in the `NOTE` |
 | `dependency` | `A -> B`: the value of A fixes the value of B in at least 99% of the records |
 | `cooccurrence` | `a ~ b`: two values appear together far more than chance (normalized PMI of at least 0.5, in 5 records or more) |
-| `anomaly` | `a ~ b` with a negative score: two values that appear together far less than chance — a rare combination |
+| `anomaly` | `a ~ b` with a negative score: two values that appear together far less than chance, a rare combination |
 | `burst` | a value that appears in far more of the newest records than its earlier average |
 | `community` | records that hold together by the entities they share (label propagation), named by up to three of them; `score` is the share of their ties that stays inside |
 | `hotspot` | the three most connected records (PageRank) |

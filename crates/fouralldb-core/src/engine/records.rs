@@ -1387,7 +1387,41 @@ fn shown_doc(d: &Map<String, Value>) -> Value {
     Value::Object(rest.map(|(k, v)| (k.clone(), v.clone())).collect())
 }
 
+/// Value of one `RETURN` projection (FR-49).
+fn projection_value(
+    kv: &dyn Kv,
+    id: Uuid,
+    d: &Map<String, Value>,
+    p: &Projection,
+    score_json: &Value,
+    coll: &str,
+) -> Result<Value, DbError> {
+    Ok(match p {
+        Projection::Path(path) => match doc::get_path(d, path).as_slice() {
+            [] => Value::Null,
+            [one] => (*one).clone(),
+            many => Value::Array(many.iter().map(|v| (*v).clone()).collect()),
+        },
+        Projection::Doc => shown_doc(d),
+        Projection::Note => note_value(kv, id)?["text"].take(),
+        Projection::NotePassages => note_value(kv, id)?["passages"].take(),
+        Projection::Graph => graph::describe_owned(kv, id)?,
+        Projection::Score => score_json.clone(),
+        Projection::Id => json!(id.to_string()),
+        Projection::Collection => json!(coll),
+        Projection::Owner => Value::Null,
+        Projection::Binary(None) => d.get("_binary").cloned().unwrap_or(Value::Null),
+        Projection::Binary(Some(f)) => d
+            .get("_binary")
+            .and_then(|b| b.get(f))
+            .cloned()
+            .unwrap_or(Value::Null),
+    })
+}
+
 /// Builds the output row of a record for the verbosity and projections (FR-49).
+/// `RETURN` always projects the requested columns; only without `RETURN` do `full` and
+/// `debug` return every part of the record.
 fn row(
     kv: &dyn Kv,
     id: Uuid,
@@ -1402,34 +1436,14 @@ fn row(
         json!((s as f64 * 10_000.0).round() / 10_000.0)
     });
     match verbosity {
-        Verbosity::Quiet => {
-            r.insert("id".into(), json!(id.to_string()));
-        }
-        Verbosity::Brief if !ret.is_empty() => {
+        _ if !ret.is_empty() => {
             for p in ret {
-                let v = match p {
-                    Projection::Path(path) => match doc::get_path(d, path).as_slice() {
-                        [] => Value::Null,
-                        [one] => (*one).clone(),
-                        many => Value::Array(many.iter().map(|v| (*v).clone()).collect()),
-                    },
-                    Projection::Doc => shown_doc(d),
-                    Projection::Note => note_value(kv, id)?["text"].take(),
-                    Projection::NotePassages => note_value(kv, id)?["passages"].take(),
-                    Projection::Graph => graph::describe_owned(kv, id)?,
-                    Projection::Score => score_json.clone(),
-                    Projection::Id => json!(id.to_string()),
-                    Projection::Collection => json!(coll),
-                    Projection::Owner => Value::Null,
-                    Projection::Binary(None) => d.get("_binary").cloned().unwrap_or(Value::Null),
-                    Projection::Binary(Some(f)) => d
-                        .get("_binary")
-                        .and_then(|b| b.get(f))
-                        .cloned()
-                        .unwrap_or(Value::Null),
-                };
+                let v = projection_value(kv, id, d, p, &score_json, coll)?;
                 r.insert(proj_name(p), v);
             }
+        }
+        Verbosity::Quiet => {
+            r.insert("id".into(), json!(id.to_string()));
         }
         Verbosity::Brief => {
             r.insert("id".into(), json!(id.to_string()));
@@ -1455,8 +1469,8 @@ fn row(
 
 fn columns(ret: &[Projection], verbosity: Verbosity, scored: Scored) -> Vec<String> {
     match verbosity {
+        _ if !ret.is_empty() => ret.iter().map(proj_name).collect(),
         Verbosity::Quiet => vec!["id".into()],
-        Verbosity::Brief if !ret.is_empty() => ret.iter().map(proj_name).collect(),
         Verbosity::Brief if scored.is_on() => vec!["id".into(), "doc".into(), "score".into()],
         Verbosity::Brief => vec!["id".into(), "doc".into()],
         _ => ["id", "doc", "note", "graph", "binary", "score"]
@@ -1554,6 +1568,7 @@ pub(crate) fn find(ctx: &Ctx<'_>, f: &Find) -> Result<Outcome, DbError> {
     let mut out = Outcome::new(ctx.verbosity)
         .count("matched", matched)
         .count("returned", page.len() as u64);
+    out.record_rows = true;
     if let Some((path, rows)) = scan_hint {
         out.warn(
             "4QL-HINT-INDEX",
@@ -1632,6 +1647,7 @@ pub(crate) fn get(
     let kv = kv::read(&ctx.engine.db)?;
     collection(&kv, coll)?;
     let mut out = Outcome::new(ctx.verbosity);
+    out.record_rows = true;
     out.columns = columns(ret, ctx.verbosity, Scored::No);
     match load_doc(&kv, coll, id)? {
         Some(d) => {
@@ -2438,6 +2454,7 @@ fn find_multi(ctx: &Ctx<'_>, kv: &dyn Kv, f: &Find, colls: &[String]) -> Result<
     let mut out = Outcome::new(ctx.verbosity)
         .count("matched", matched)
         .count("returned", page.len() as u64);
+    out.record_rows = true;
     for (c, n) in &stale_colls {
         // FR-77: say why a collection may be missing from NOTE NEAR results.
         out.warn(

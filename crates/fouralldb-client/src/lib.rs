@@ -30,6 +30,8 @@ pub struct ConnectOptions {
     pub token: Option<String>,
     /// Message language sent in HELLO.
     pub language: Option<String>,
+    /// Starting database sent in HELLO (local auth, FR-128).
+    pub database: Option<String>,
 }
 
 impl Default for ConnectOptions {
@@ -43,6 +45,7 @@ impl Default for ConnectOptions {
             password: None,
             token: None,
             language: None,
+            database: None,
         }
     }
 }
@@ -277,7 +280,7 @@ impl Client {
             server: Value::Null,
             role: None,
         };
-        c.send(Kind::Hello, 0, json!({"protocol": PROTOCOL_VERSION, "client": "4alldb-client/0.1", "language": opts.language})).await?;
+        c.send(Kind::Hello, 0, json!({"protocol": PROTOCOL_VERSION, "client": "4alldb-client/0.1", "language": opts.language, "database": opts.database})).await?;
         let ack = read_frame(c.stream.as_mut()).await?;
         match ack.kind {
             Kind::HelloAck => c.server = json_of(&ack)?,

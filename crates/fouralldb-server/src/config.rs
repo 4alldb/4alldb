@@ -67,6 +67,8 @@ pub struct Config {
     pub evidence_checkpoint_every: u64,
     /// The `[binaries]` table (`store`, `path`, …), read by the edition that supports it.
     pub binaries: std::collections::BTreeMap<String, String>,
+    /// Per-database settings from `[databases.<name>]` (`path`, `layout`, `auth`).
+    pub databases: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
 
 impl Default for Config {
@@ -102,6 +104,7 @@ impl Default for Config {
             evidence: "enforce".into(),
             evidence_checkpoint_every: 256,
             binaries: Default::default(),
+            databases: Default::default(),
         }
     }
 }
@@ -206,6 +209,30 @@ impl Config {
             let mut flat = Vec::new();
             for (k, v) in table {
                 match v {
+                    // `[databases.<name>]` holds per-database settings (ADR-0048).
+                    toml::Value::Table(t) if k == "databases" => {
+                        for (name, entry) in t {
+                            let toml::Value::Table(ct) = entry else {
+                                return Err(bad(&format!("databases_{name}"), "expected a table"));
+                            };
+                            let mut map = std::collections::BTreeMap::new();
+                            for (ck, cv) in ct {
+                                let s = match cv {
+                                    toml::Value::String(s) => s,
+                                    toml::Value::Integer(i) => i.to_string(),
+                                    toml::Value::Boolean(b) => b.to_string(),
+                                    other => {
+                                        return Err(bad(
+                                            &format!("databases_{name}_{ck}"),
+                                            format!("unsupported value {other}"),
+                                        ));
+                                    }
+                                };
+                                map.insert(ck, s);
+                            }
+                            c.databases.insert(name, map);
+                        }
+                    }
                     // `[binaries] store = …` is the setting `binaries_store`.
                     toml::Value::Table(t) => {
                         flat.extend(t.into_iter().map(|(k2, v2)| (format!("{k}_{k2}"), v2)));

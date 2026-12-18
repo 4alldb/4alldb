@@ -30,7 +30,12 @@ pub trait Edition: Send + Sync {
     ///
     /// # Errors
     /// Storage errors, or data that needs another edition.
-    fn open(&self, data_dir: &Path, cfg: EngineConfig) -> Result<Arc<dyn Host>, DbError>;
+    fn open(
+        &self,
+        data_dir: &Path,
+        cfg: EngineConfig,
+        config: &Config,
+    ) -> Result<Arc<dyn Host>, DbError>;
 
     /// Name of the account created on the first start.
     fn admin_name(&self) -> String {
@@ -53,6 +58,13 @@ impl Edition for Community {
     }
 
     fn engine_config(&self, cfg: &Config, _engine: &mut EngineConfig) -> Result<(), ConfigError> {
+        if !cfg.databases.is_empty() {
+            return Err(ConfigError {
+                code: "SRV-CONFIG",
+                key: "databases".into(),
+                detail: "per-database directories need the enterprise edition".into(),
+            });
+        }
         match cfg.binaries.get("store") {
             Some(s) if !s.eq_ignore_ascii_case("internal") => Err(ConfigError {
                 code: "SRV-CONFIG",
@@ -63,7 +75,12 @@ impl Edition for Community {
         }
     }
 
-    fn open(&self, data_dir: &Path, cfg: EngineConfig) -> Result<Arc<dyn Host>, DbError> {
+    fn open(
+        &self,
+        data_dir: &Path,
+        cfg: EngineConfig,
+        _config: &Config,
+    ) -> Result<Arc<dyn Host>, DbError> {
         let engine = Arc::new(Engine::open(data_dir, cfg)?);
         if data_dir.join("databases").is_dir() {
             tracing::warn!(target: "4alldbd", "databases/ is ignored: it needs the enterprise edition");

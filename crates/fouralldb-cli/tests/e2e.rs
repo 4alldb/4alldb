@@ -2462,7 +2462,7 @@ fn codebase_query(rt: &tokio::runtime::Runtime, c: &mut Client, stmt: &str) -> V
         .rows
 }
 
-// @id TEST-E2E-codebase-201 @fr FR-130 @fr FR-131 @fr FR-132 @type E2E-T1
+// @id TEST-E2E-codebase-201 @fr FR-130 @fr FR-131 @fr FR-132 @fr NFR-13 @type E2E-T1
 #[test]
 fn codebase_ingest_indexes_graph_is_incremental_idempotent_and_never_leaks_secrets_or_authors() {
     let dir = tempfile::tempdir().unwrap();

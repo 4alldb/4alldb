@@ -828,6 +828,10 @@ fn main() -> ExitCode {
         password,
         token,
         language: Some(lang.tag().to_owned()),
+        database: a
+            .database
+            .clone()
+            .or_else(|| std::env::var("FOURALLDB_DATABASE").ok()),
     };
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

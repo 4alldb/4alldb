@@ -45,6 +45,30 @@ pub trait Host: Send + Sync {
     fn may_upload(&self, _user: &str, role: Role) -> bool {
         role != Role::Read
     }
+
+    /// Authenticates a password against the accounts of `database` (local auth, FR-128).
+    fn authenticate_in(
+        &self,
+        _database: &str,
+        user: &str,
+        password: &str,
+    ) -> Result<Role, DbError> {
+        self.default_engine().authenticate(user, password)
+    }
+
+    /// Authenticates a token against the tokens of `database` (local auth, FR-128).
+    fn authenticate_token_in(
+        &self,
+        _database: &str,
+        token: &str,
+    ) -> Result<(String, Role), DbError> {
+        self.default_engine().authenticate_token(token)
+    }
+
+    /// Whether `user` may log in to `database` (local auth, FR-128).
+    fn may_log_in_database(&self, _database: &str, user: &str) -> bool {
+        self.may_log_in(user)
+    }
 }
 
 /// The community host: the `default` database and the `admin` account.

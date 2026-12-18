@@ -1317,24 +1317,46 @@ fn backup(ctx: &Ctx<'_>, target: &str) -> Result<Outcome, DbError> {
     }
     std::fs::create_dir_all(dest.join("packs")).map_err(|_| bad())?;
     let started = std::time::Instant::now();
+    let layout = ctx.engine.storage_layout().clone();
     // Consistent snapshot: one read transaction copied into a fresh database, plus pack prefixes.
     let snap = kv::read(&ctx.engine.db)?;
-    let copy = redb::Database::create(dest.join("db.redb")).map_err(kv::storage)?;
-    let tx = copy.begin_write().map_err(kv::storage)?;
-    for t in kv::ALL {
-        for (k, v) in snap.scan(*t, &[])? {
-            kv::put(&tx, *t, &k, &v)?;
+    let counts = snapshot_counts(&snap)?;
+    match &layout {
+        super::StorageLayout::File => {
+            let copy = redb::Database::create(dest.join("db.redb")).map_err(kv::storage)?;
+            let tx = copy.begin_write().map_err(kv::storage)?;
+            for t in kv::ALL {
+                for (k, v) in snap.scan(*t, &[])? {
+                    kv::put(&tx, *t, &k, &v)?;
+                }
+            }
+            tx.commit().map_err(kv::storage)?;
+            drop(copy);
+        }
+        super::StorageLayout::Segmented { segment_mib } => {
+            let backend =
+                super::segmented::SegmentedBackend::open(&dest.join("db.redb.d"), *segment_mib)
+                    .map_err(|e| DbError::new(&e.code, &[("detail", e.detail)]))?;
+            let copy = redb::Builder::new()
+                .create_with_backend(backend.clone())
+                .map_err(kv::storage)?;
+            let tx = copy.begin_write().map_err(kv::storage)?;
+            for t in kv::ALL {
+                for (k, v) in snap.scan(*t, &[])? {
+                    kv::put(&tx, *t, &k, &v)?;
+                }
+            }
+            tx.commit().map_err(kv::storage)?;
+            drop(copy);
+            let _ = redb::StorageBackend::close(&backend);
         }
     }
-    tx.commit().map_err(kv::storage)?;
-    drop(copy);
+    drop(snap);
     let packs = ctx
         .engine
         .blobs
         .snapshot_sizes()
         .map_err(|e| kv::storage(e.to_string()))?;
-    let counts = snapshot_counts(&snap)?;
-    drop(snap);
     let mut files = Vec::new();
     let mut total = 0u64;
     for (name, size) in packs {
@@ -1346,12 +1368,28 @@ fn backup(ctx: &Ctx<'_>, target: &str) -> Result<Outcome, DbError> {
         w.sync_all().map_err(kv::storage)?;
         files.push(format!("packs/{name}"));
     }
-    files.push("db.redb".into());
     std::fs::write(
         dest.join("FORMAT"),
         format!("4alldb-format {}\n", super::FORMAT_VERSION),
     )
     .map_err(kv::storage)?;
+    std::fs::write(dest.join("STORAGE"), layout.marker()).map_err(kv::storage)?;
+    files.push("STORAGE".into());
+    match &layout {
+        super::StorageLayout::File => files.push("db.redb".into()),
+        super::StorageLayout::Segmented { .. } => {
+            let mut names: Vec<String> = std::fs::read_dir(dest.join("db.redb.d"))
+                .map_err(kv::storage)?
+                .filter_map(Result::ok)
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| n == "MANIFEST" || n.starts_with("seg-"))
+                .collect();
+            names.sort();
+            for n in names {
+                files.push(format!("db.redb.d/{n}"));
+            }
+        }
+    }
     let mut manifest = Vec::new();
     for f in &files {
         let (size, hash) = digest(&dest.join(f)).map_err(kv::storage)?;
@@ -1417,8 +1455,30 @@ pub fn restore_verified(
     let manifest: Value =
         serde_json::from_slice(&std::fs::read(from.join("MANIFEST.json")).map_err(kv::storage)?)
             .map_err(kv::storage)?;
-    let db = redb::Database::open(data_dir.join("db.redb")).map_err(kv::storage)?;
-    let found = snapshot_counts(&kv::read(&db)?)?;
+    let found = match super::storage::layout_of_dir(data_dir)
+        .map_err(kv::storage)?
+        .unwrap_or(super::StorageLayout::File)
+    {
+        super::StorageLayout::File => {
+            let db = redb::ReadOnlyDatabase::open(data_dir.join("db.redb")).map_err(kv::storage)?;
+            let tx = redb::ReadableDatabase::begin_read(&db).map_err(kv::storage)?;
+            snapshot_counts(&tx)?
+        }
+        super::StorageLayout::Segmented { segment_mib } => {
+            let backend =
+                super::segmented::SegmentedBackend::open(&data_dir.join("db.redb.d"), segment_mib)
+                    .map_err(|e| DbError::new(&e.code, &[("detail", e.detail)]))?;
+            let db = redb::Builder::new()
+                .open_read_only_with_backend(backend.clone())
+                .map_err(kv::storage)?;
+            let tx = redb::ReadableDatabase::begin_read(&db).map_err(kv::storage)?;
+            let found = snapshot_counts(&tx)?;
+            drop(tx);
+            drop(db);
+            let _ = redb::StorageBackend::close(&backend);
+            found
+        }
+    };
     if let Some(want) = manifest.get("counts").and_then(Value::as_object) {
         for (k, v) in want {
             if found.get(k) != Some(v) {
@@ -1441,14 +1501,30 @@ pub fn restore_verified(
 
 /// Offline compaction of `db.redb`: returns (bytes before, bytes after). Fails while a server holds the file.
 pub fn compact_database(data_dir: &std::path::Path) -> Result<(u64, u64), DbError> {
-    let file = data_dir.join("db.redb");
-    let size = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).map_err(kv::storage);
-    let before = size(&file)?;
-    let mut db = redb::Database::open(&file).map_err(kv::storage)?;
-    db.compact(redb::CompactionMode::Balanced)
-        .map_err(kv::storage)?;
-    drop(db);
-    Ok((before, size(&file)?))
+    let layout = super::storage::layout_of_dir(data_dir)
+        .map_err(kv::storage)?
+        .unwrap_or(super::StorageLayout::File);
+    let before = super::store_bytes(data_dir, &layout);
+    match &layout {
+        super::StorageLayout::File => {
+            let mut db = redb::Database::open(data_dir.join("db.redb")).map_err(kv::storage)?;
+            db.compact(redb::CompactionMode::Balanced)
+                .map_err(kv::storage)?;
+        }
+        super::StorageLayout::Segmented { segment_mib } => {
+            let backend =
+                super::segmented::SegmentedBackend::open(&data_dir.join("db.redb.d"), *segment_mib)
+                    .map_err(|e| DbError::new(&e.code, &[("detail", e.detail)]))?;
+            let mut db = redb::Builder::new()
+                .create_with_backend(backend.clone())
+                .map_err(kv::storage)?;
+            db.compact(redb::CompactionMode::Balanced)
+                .map_err(kv::storage)?;
+            drop(db);
+            let _ = redb::StorageBackend::close(&backend);
+        }
+    }
+    Ok((before, super::store_bytes(data_dir, &layout)))
 }
 
 /// Offline restore (UC-19): verifies the manifest and copies a backup into an empty data directory.
@@ -1495,8 +1571,15 @@ pub fn restore(
     let mut total = 0;
     for f in manifest["files"].as_array().into_iter().flatten() {
         let path = f["path"].as_str().unwrap_or_default();
-        total += std::fs::copy(from.join(path), data_dir.join(path)).map_err(kv::storage)?;
+        let dst = data_dir.join(path);
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).map_err(kv::storage)?;
+        }
+        total += std::fs::copy(from.join(path), dst).map_err(kv::storage)?;
     }
     std::fs::copy(from.join("FORMAT"), data_dir.join("FORMAT")).map_err(kv::storage)?;
+    if from.join("STORAGE").is_file() {
+        std::fs::copy(from.join("STORAGE"), data_dir.join("STORAGE")).map_err(kv::storage)?;
+    }
     Ok(total)
 }

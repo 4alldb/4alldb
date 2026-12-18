@@ -199,16 +199,24 @@ fn transfer(kind: &str, args: &[String], lang: Lang, edition: &dyn Edition) -> E
     // ohmyrust:allow BLOCKING_IN_ASYNC_FILE reason="sync maintenance command; no tokio runtime here"
     let text = file.and_then(|p| std::fs::read_to_string(p).ok());
     let env: Vec<(String, String)> = std::env::vars().collect();
-    let settings = Config::load(text.as_deref(), &[], &env)
-        .and_then(|c| edition.engine_config(&c, &mut cfg).map(|()| c));
-    if let Err(e) = settings {
+    let config = match Config::load(text.as_deref(), &[], &env) {
+        Ok(c) => c,
+        Err(e) => {
+            return fail(
+                lang,
+                e.code,
+                &[("detail".into(), format!("{}: {}", e.key, e.detail))],
+            );
+        }
+    };
+    if let Err(e) = edition.engine_config(&config, &mut cfg) {
         return fail(
             lang,
             e.code,
             &[("detail".into(), format!("{}: {}", e.key, e.detail))],
         );
     }
-    let dbs = match edition.open(std::path::Path::new(&dir), cfg) {
+    let dbs = match edition.open(std::path::Path::new(&dir), cfg, &config) {
         Ok(d) => d,
         Err(e) => return fail(lang, &e.code, &e.args),
     };

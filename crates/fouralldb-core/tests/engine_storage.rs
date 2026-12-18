@@ -158,6 +158,38 @@ fn interrupted_conversion_resumes_from_the_staged_copy() {
     assert_eq!(record_count(&seg), 1);
 }
 
+// @id TEST-INT-storage-015 @fr FR-129 @type INTEGRATION
+#[test]
+fn segmented_backup_restore_and_compact_keep_records() {
+    use fouralldb_core::engine::{Overwrite, compact_database, restore_verified};
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), seg_cfg(1)).unwrap();
+    insert_book(&engine);
+    let backup = tempfile::tempdir().unwrap();
+    let bpath = backup.path().join("b1");
+    let mut session = Session::admin();
+    let stmt = fouralldb_core::fql::parse(&format!("BACKUP TO '{}'", bpath.display())).unwrap();
+    engine
+        .execute(&stmt, &mut session, &Params::new(), None)
+        .unwrap();
+    drop(engine);
+    let restored = tempfile::tempdir().unwrap();
+    let r = restore_verified(&bpath, restored.path(), Overwrite::from(false)).unwrap();
+    assert_eq!(r.records, 1);
+    assert_eq!(
+        std::fs::read_to_string(restored.path().join("STORAGE")).unwrap(),
+        "segmented 1\n"
+    );
+    assert!(restored.path().join("db.redb.d").is_dir());
+    let again = Engine::open(restored.path(), seg_cfg(1)).unwrap();
+    assert_eq!(record_count(&again), 1);
+    drop(again);
+    let (before, after) = compact_database(restored.path()).unwrap();
+    assert!(after <= before);
+    let check = Engine::open(restored.path(), seg_cfg(1)).unwrap();
+    assert_eq!(record_count(&check), 1);
+}
+
 fn bench_layout(label: &str, cfg: EngineConfig) -> (f64, f64, f64) {
     use std::time::Instant;
     let dir = tempfile::tempdir().unwrap();

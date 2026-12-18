@@ -28,8 +28,12 @@ def code_for(r):
     n = int(r.split("-")[1])
     return next((c for rg, c in CODE if n in rg), "")
 tests = {}
-files = [p for p in (root / "crates").rglob("*.rs")] + list((root / "fuzz").rglob("*.rs")) + list((root / "scripts").glob("*.sh"))
-for f in files:
+sources = [(p, str(p.relative_to(root))) for p in list((root / "crates").rglob("*.rs")) + list((root / "fuzz").rglob("*.rs")) + list((root / "scripts").glob("*.sh"))]
+ent = root.parent / "4alldb-enterprise" / "crates"
+if ent.is_dir():
+    for p in ent.rglob("*.rs"):
+        sources.append((p, "../4alldb-enterprise/" + str(p.relative_to(ent.parent))))
+for f, rel in sources:
     lines = f.read_text(errors="ignore").splitlines()
     block = []
     for i, line in enumerate(lines):
@@ -44,7 +48,7 @@ for f in files:
             text = " ".join(block)
             ids = re.findall(r"@id (\S+)", text)
             for r in re.findall(r"@fr ((?:N?FR|OR)-\d+)", text):
-                tests.setdefault(r, set()).add(f"{'/'.join(ids) or name} ({f.relative_to(root)}{'::' + name if name else ''})")
+                tests.setdefault(r, set()).add(f"{'/'.join(ids) or name} ({rel}{'::' + name if name else ''})")
             block = []
 exempt = (root / "docs/up/10-tests/EXEMPTIONS.md").read_text()
 date = subprocess.run(["date", "-u", "+%Y-%m-%d"], capture_output=True, text=True).stdout.strip()

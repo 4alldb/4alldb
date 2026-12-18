@@ -584,8 +584,13 @@ impl StorageBackend for SegmentedBackend {
 
 impl Drop for SegmentedBackend {
     fn drop(&mut self) {
-        // redb calls close() exactly once; this is only a safety net for early errors.
-        self.stop_renewal();
+        // redb calls close() exactly once; this is the safety net for the last
+        // handle dropped without close() (e.g. early errors in tests). Other
+        // clones keep the shared lease renewal alive until close() or the last drop.
+        if Arc::strong_count(&self.inner) == 1 {
+            self.stop_renewal();
+            let _ = std::fs::remove_file(&self.inner.lease_path);
+        }
     }
 }
 

@@ -187,7 +187,7 @@ pub async fn start_edition(
         .clone()
         .unwrap_or_else(|| cfg.data_dir.clone());
     let dbs: Arc<dyn Host> = std::thread::scope(|sc| {
-        sc.spawn(|| edition.open(&data_dir, ecfg))
+        sc.spawn(|| edition.open(&data_dir, ecfg, &cfg))
             .join()
             .unwrap_or_else(|p| std::panic::resume_unwind(p))
     })?;
@@ -826,24 +826,37 @@ async fn connection(
                 break;
             }
             (Kind::Auth, true, false) => {
-                let e2 = c.engine.clone();
                 let host = c.dbs.clone();
                 let p2 = payload.clone();
+                let database = c
+                    .hello_database
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_DATABASE.into());
                 let result = tokio::task::spawn_blocking(move || match p2["token"].as_str() {
-                    Some(t) => e2.authenticate_token(t).and_then(|(user, role)| {
-                        if host.may_log_in(&user) {
-                            Ok((user, role))
-                        } else {
-                            Err(DbError::new("AUTH-FAILED", &[]))
-                        }
-                    }),
-                    None if !host.may_log_in(p2["user"].as_str().unwrap_or_default()) => {
+                    Some(t) => host
+                        .authenticate_token_in(&database, t)
+                        .and_then(|(user, role)| {
+                            if host.may_log_in_database(&database, &user) {
+                                Ok((user, role))
+                            } else {
+                                Err(DbError::new("AUTH-FAILED", &[]))
+                            }
+                        }),
+                    None if !host.may_log_in_database(
+                        &database,
+                        p2["user"].as_str().unwrap_or_default(),
+                    ) =>
+                    {
                         Err(DbError::new("AUTH-FAILED", &[]))
                     }
                     None => {
                         let user = p2["user"].as_str().unwrap_or_default().to_owned();
-                        e2.authenticate(&user, p2["password"].as_str().unwrap_or_default())
-                            .map(|r| (user, r))
+                        host.authenticate_in(
+                            &database,
+                            &user,
+                            p2["password"].as_str().unwrap_or_default(),
+                        )
+                        .map(|r| (user, r))
                     }
                 })
                 .await;

@@ -201,18 +201,23 @@ pub fn probe_storage(dir: &Path) -> StorageProbe {
         }
     }
     let _ = std::fs::remove_file(&probe_path);
-    let (tolerance, warning) = if write_ms >= 250.0 || read_ms >= 25.0 {
-        (StorageTolerance::Remote, Some("storage.remote"))
-    } else if write_ms >= 50.0 || read_ms >= 5.0 {
-        (StorageTolerance::Degraded, Some("storage.degraded"))
-    } else {
-        (StorageTolerance::Local, None)
-    };
+    let (tolerance, warning) = classify_probe(write_ms, read_ms);
     StorageProbe {
         tolerance,
         write_fsync_ms: write_ms,
         read_ms,
         warning,
+    }
+}
+
+/// Classifies measured write+fsync and random-read latency (FR-127).
+pub fn classify_probe(write_ms: f64, read_ms: f64) -> (StorageTolerance, Option<&'static str>) {
+    if write_ms >= 250.0 || read_ms >= 25.0 {
+        (StorageTolerance::Remote, Some("storage.remote"))
+    } else if write_ms >= 50.0 || read_ms >= 5.0 {
+        (StorageTolerance::Degraded, Some("storage.degraded"))
+    } else {
+        (StorageTolerance::Local, None)
     }
 }
 
@@ -655,13 +660,46 @@ mod tests {
 
     // @id TEST-UNIT-storage-002 @fr FR-127 @type UNIT
     #[test]
-    fn probe_classifies_a_tmpdir_as_local_and_reports_latencies() {
+    fn probe_reports_latencies_and_consistent_tolerance_for_the_actual_disk() {
         let dir = std::env::temp_dir().join(format!("4alldb-probe-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let p = probe_storage(&dir);
-        assert_eq!(p.tolerance, StorageTolerance::Local);
-        assert!(p.warning.is_none());
+        assert_eq!(
+            (p.tolerance, p.warning),
+            classify_probe(p.write_fsync_ms, p.read_ms)
+        );
+        assert_eq!(p.warning.is_some(), p.tolerance != StorageTolerance::Local);
         assert!(p.write_fsync_ms >= 0.0 && p.read_ms >= 0.0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // @id TEST-UNIT-storage-003 @fr FR-127 @type UNIT
+    #[test]
+    fn probe_classification_has_exact_local_degraded_and_remote_boundaries() {
+        assert_eq!(classify_probe(0.0, 0.0), (StorageTolerance::Local, None));
+        assert_eq!(
+            classify_probe(49.999, 4.999),
+            (StorageTolerance::Local, None)
+        );
+        assert_eq!(
+            classify_probe(50.0, 0.0),
+            (StorageTolerance::Degraded, Some("storage.degraded"))
+        );
+        assert_eq!(
+            classify_probe(0.0, 5.0),
+            (StorageTolerance::Degraded, Some("storage.degraded"))
+        );
+        assert_eq!(
+            classify_probe(249.999, 24.999),
+            (StorageTolerance::Degraded, Some("storage.degraded"))
+        );
+        assert_eq!(
+            classify_probe(250.0, 0.0),
+            (StorageTolerance::Remote, Some("storage.remote"))
+        );
+        assert_eq!(
+            classify_probe(0.0, 25.0),
+            (StorageTolerance::Remote, Some("storage.remote"))
+        );
     }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.1] - 2026-12-18
+
+### Fixed
+- Storage, `SRV-STORAGE-*` and codebase message keys are at the catalog root in en-US and pt-BR; the CLI banner and server log render the localized storage tolerance warning instead of raw `cli.storage_warning`/`storage.degraded` keys.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added

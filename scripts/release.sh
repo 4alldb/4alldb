@@ -4,7 +4,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 FOURALLDB_I18N_DIR="$ROOT/scripts/i18n"
 . "$ROOT/scripts/i18n.sh"
-VERSION="${1:-0.5.0}"
+VERSION="${1:-0.5.1}"
 OUT="${2:-releases/$VERSION}"
 mkdir -p "$OUT"
 for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do

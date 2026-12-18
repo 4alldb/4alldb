@@ -152,6 +152,48 @@ fn help_accepts_a_command_topic_and_ingest_accepts_help() {
     assert!(matches!(a.sub, Some((Subcommand::Ingest, _))));
 }
 
+// @id TEST-UI-cli-105 @fr OR-08 @type UI
+// Por quê: o solicitante pediu (2026-12-18) que a ajuda mostre `--opção VALOR`, a forma que
+// o console aceita; `--collection=X` e `--database=X` falham em parse_args.
+#[test]
+fn help_shows_options_in_the_space_separated_syntax_the_console_accepts() {
+    for lang in Lang::ALL {
+        for key in ["cli.usage", "cli.ingest_help"] {
+            let text = t(lang, key, &[]);
+            for flag in [
+                "--collection",
+                "--database",
+                "--clean",
+                "--dedup",
+                "--mode",
+                "--limit",
+            ] {
+                assert!(
+                    !text.contains(&format!("{flag}=")),
+                    "{lang:?} {key}: {flag}= is not accepted by parse_args: {text}"
+                );
+                assert!(
+                    text.contains(&format!("{flag} ")),
+                    "{lang:?} {key}: {flag} needs the space form: {text}"
+                );
+            }
+        }
+        let usage = t(lang, "cli.usage", &[]);
+        for flag in [
+            "--host", "--port", "--user", "--token", "--ca", "--lang", "--file", "--param",
+        ] {
+            assert!(
+                !usage.contains(&format!("{flag}=")),
+                "{lang:?}: {flag}= is not accepted by parse_args: {usage}"
+            );
+            assert!(
+                usage.contains(&format!("{flag} ")),
+                "{lang:?}: {flag} needs the space form: {usage}"
+            );
+        }
+    }
+}
+
 // @id TEST-UI-cli-104 @fr FR-125 @type UI
 #[test]
 fn ingest_cleaning_dedup_and_legacy_flags_parse() {

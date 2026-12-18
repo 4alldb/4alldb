@@ -26,7 +26,7 @@ say() {
 }
 err() { say "$@" >&2; }
 BASE="${FOURALLDB_INSTALL_BASE:-https://4alldb.com}"
-VERSION="${FOURALLDB_INSTALL_VERSION:-0.4.3}"
+VERSION="${FOURALLDB_INSTALL_VERSION:-0.5.0}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 case "$(uname -s)" in Linux) ;; *) err linux_only; exit 1 ;; esac

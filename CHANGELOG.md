@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0] - 2026-12-18
+
+### Added
+- Segmented redb storage backend (`db.redb.d/`): versioned `MANIFEST` with BLAKE3 checksum, fixed-size segments (default 64 MiB), reads and writes across segment boundaries, crash-safe fsync ordering, `LOCK` + lease (host, pid, boot id, TTL/renewal), `STORAGE` layout marker and `4alldbd storage convert` for verified resumable file/segmented conversion.
+- Storage layout/tolerance configuration: `[storage] layout`, `segment_mib` and `path`; startup probe measures write+fsync and random-read latency and reports `local`, `degraded` or `remote` with warnings in logs, HELLO, SERVER INFO, STATS and CLI banner.
+- Segmented backups and maintenance: `BACKUP`/`RESTORE` copy segments and MANIFEST under write lock with hashes; `COMPACT`, `EXPORT`/`IMPORT`, indexes and evidence operate in the database directory.
+- `4alldb ingest --codebase <repo> [--database NAME] [--full] [--since REV] [--dry-run] [--json]`: Git index walk with gix (ignored files respected), tree-sitter symbols for Rust, Python, TypeScript/TSX, JavaScript, Go and Java, dependency/lockfile extraction, Markdown docs, findings and secret redaction, pseudonymized authors (`MARK SECRET`), explicit `NO AUTO` graph relations, idempotent incremental reindexing and SCC-E-style `states` transitions.
+- `4alldb --version`/`-V` prints `4allDB <version> <edition>` (`Community` or `Enterprise` from the server handshake; `Community` offline).
+- Versioned `deploy/install.sh` and `scripts/release.sh`; all repository shell/Python scripts are localized in en-US and pt-BR (`FOURALLDB_LANG`/locale, lazy `scripts/i18n` catalogs).
+- Enterprise edition (distributed separately): per-database `path`/`layout`/`auth=local`, local users/tokens/grants per database, `SHOW DATABASES` path/layout/tolerance, external path switching and safe `DROP DATABASE`.
+
+### Fixed
+- Storage lock/lease cleanup on last drop; storage probe classification boundaries tested with exact local/degraded/remote latencies.
+- Repository scripts now reject untranslated/missing catalog keys; `.mcp.json` ignored locally.
+
 ## [0.4.3] - 2026-12-18
 
 ### Changed

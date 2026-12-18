@@ -50,7 +50,7 @@ No external vector database. No separate graph database. No object-store glue. N
 - **Auditors, compliance and forensic teams:** append-only evidence log, signed checkpoints, record/find/absence proofs verified offline, and an explicit claim boundary (evidence proves existence/absence, not truth).
 - **Self-hosted, offline and privacy-sensitive environments:** CPU-only embeddings, no external services, single-node deployment under systemd.
 
-**When not to use it:** 4allDB is not a distributed OLTP/OLAP cluster, a drop-in replacement for PostgreSQL or a multi-statement transaction engine. Version 0.4.3 is single-node, has no replication/sharding, no encryption at rest and no multi-statement transactions: see [limits and non-goals](docs/guide/operations.md#limits-of-version-1) and [operations](docs/guide/operations.md).
+**When not to use it:** 4allDB is not a distributed OLTP/OLAP cluster, a drop-in replacement for PostgreSQL or a multi-statement transaction engine. Version 0.5.0 is single-node, has no replication/sharding, no encryption at rest and no multi-statement transactions: see [limits and non-goals](docs/guide/operations.md#limits-of-version-1) and [operations](docs/guide/operations.md).
 
 ## The record model
 
@@ -238,7 +238,7 @@ Start at the **[documentation hub](docs/README.md)**: reading paths by role, fea
 
 ## Current status and limits
 
-- **Version:** 0.4.3 (pre-1.0; storage format 3). Interfaces may still evolve; breaking changes are documented in [CHANGELOG.md](CHANGELOG.md).
+- **Version:** 0.5.0 (pre-1.0; storage format 3). Interfaces may still evolve; breaking changes are documented in [CHANGELOG.md](CHANGELOG.md).
 - **Deployment:** single node, Linux x86_64/aarch64 for the service; macOS/Windows build from source. No replication, sharding, encryption at rest, multi-statement transactions, or resumable uploads in this version.
 - **Community edition:** database `default`, `admin` account and its tokens, internal binary store, full 4QL, graph, discovery, evidence, HTTP API, backup/restore, export/import. An advanced edition with additional capabilities is distributed separately; see [NOTICE](NOTICE).
 

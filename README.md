@@ -30,15 +30,6 @@
 
 No external vector database. No separate graph database. No object-store glue. No embedding API. No cloud dependency.
 
-```sh
-curl -fsSL https://4alldb.com/install.sh | sh                    # Linux x86_64 / aarch64, systemd service
-docker run -d --name 4alldb -e FOURALLDB_ADMIN_PASSWORD='choose-a-strong-password' ghcr.io/4alldb/4alldb
-```
-
-<p align="center"><img src="docs/brand/demo.gif" alt="4allDB demo: insert a record with document, note, graph and file, then query all four in one FIND" width="100%"></p>
-
-If 4allDB looks useful, a ⭐ helps other people find it.
-
 ## Why 4allDB
 
 | The problem in a typical AI stack | How 4allDB solves it |
@@ -50,26 +41,6 @@ If 4allDB looks useful, a ⭐ helps other people find it.
 | PDFs, images, audio and archives enter as opaque blobs; metadata lives somewhere else. | **Streaming binary layer with automatic metadata.** FastCDC chunks, BLAKE3 verification, zstd, deduplication, range reads, and extracted metadata injected into D, V and G automatically. |
 | Agent tool calls fail with inconsistent text errors and non-deterministic output. | **Agent-ready contract:** JSON output with the same content as text, stable error codes with line/column/fragment/hint, parameters, `HELP`/`DESCRIBE`, cancelable queries, HTTP API with an OpenAPI contract, and a documented wire protocol. |
 | Self-hosting or air-gapped deployment means a heavy stack of services. | **One small binary.** Measured 16.9 MB server including the embedding table, idle memory below 64 MiB, startup under 1 s, loopback by default, TLS with hybrid post-quantum key exchange. |
-
-## How it compares
-
-Where 4allDB fits, and where mature alternatives win. Based on public documentation as of December 2026; corrections are welcome in an issue.
-
-| | 4allDB | PostgreSQL + pgvector + AGE | Qdrant | SurrealDB |
-|---|---|---|---|---|
-| JSON documents, vector search, graph | ✅ one record, one statement | ✅ three extensions | vectors + payload | ✅ |
-| Embeddings generated inside the server, offline | ✅ CPU model built in | ❌ external | ❌ client-side (FastEmbed) | ❌ external |
-| Graph query language | openCypher subset | openCypher (AGE) | ❌ | own syntax |
-| Large files: streaming, dedup, range reads, metadata extraction | ✅ | ❌ | ❌ | partial |
-| Offline-verifiable record/search/absence proofs | ✅ Merkle + ML-DSA-65 | ❌ | ❌ | ❌ |
-| Replication, sharding, high availability | ❌ single node | ✅ | ✅ | ✅ |
-| Maturity and ecosystem | pre-1.0, new | decades | mature | mature |
-
-## Integrations
-
-- **[MCP server](https://github.com/4alldb/4alldb_mcp)** (stdio and Streamable HTTP) for Claude, Cursor and other MCP clients.
-- **[n8n community nodes](https://github.com/4alldb/n8n-nodes-4alldb)**: documents, semantic search, graph and files in workflows.
-- HTTP API with an [OpenAPI contract](docs/spec/http-api.yaml), and the `fouralldb-client` Rust crate.
 
 ## Who it is for
 
@@ -103,28 +74,12 @@ A 4allDB **record** is the tuple **(D, V, G, B)**:
 
 ## Quickstart
 
-**Prebuilt binaries** (Linux x86_64 and aarch64, glibc 2.31+: Debian 11+, Ubuntu 20.04+, RHEL 9+, Raspberry Pi OS 64-bit):
-
-```sh
-curl -fsSL https://4alldb.com/install.sh | sh   # checks SHA-256, installs 4alldbd + 4alldb, starts the systemd service
-sudo cat /etc/4alldb/4alldbd.env                # first administrator password (root only)
-4alldb --user admin
-```
-
-Tarballs, `SHA256SUMS` and `download-manifest.json` are attached to every [release](https://github.com/4alldb/4alldb/releases/latest).
-
-**Docker** (amd64 and arm64). The server binds to loopback inside the container (remote binds require TLS), so use the bundled client through `docker exec`:
-
-```sh
-docker run -d --name 4alldb -v 4alldb-data:/data -e FOURALLDB_ADMIN_PASSWORD='choose-a-strong-password' ghcr.io/4alldb/4alldb
-docker exec -it -e FOURALLDB_PASSWORD='choose-a-strong-password' 4alldb 4alldb --user admin
-```
-
-**From source:** Rust stable 1.100+ and a C compiler (zstd, aws-lc-rs); the workspace also builds on macOS/Windows.
+**Requirements:** Linux x86_64 or aarch64, Rust stable 1.100+, a C compiler (zstd, aws-lc-rs), systemd for the installer. The workspace also builds on macOS/Windows.
 
 ```sh
 git clone https://github.com/4alldb/4alldb.git 4alldb && cd 4alldb
 sudo scripts/install.sh            # release build, installs /usr/local/bin/4alldbd and 4alldb, starts systemd service
+sudo cat /etc/4alldb/4alldbd.env   # first administrator password (root only)
 ```
 
 Without systemd (build tree):
@@ -303,4 +258,4 @@ Details in [LICENSING.md](LICENSING.md). Commercial licenses and the advanced ed
 
 ## Community
 
-[Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md) · [Discussions](https://github.com/4alldb/4alldb/discussions) · [Good first issues](https://github.com/4alldb/4alldb/labels/good%20first%20issue)
+[Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md)

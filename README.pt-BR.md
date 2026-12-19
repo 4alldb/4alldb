@@ -30,15 +30,6 @@ O 4allDB é um servidor de banco de dados autocontido, de nó único, para engen
 
 Sem banco vetorial externo. Sem banco de grafos separado. Sem cola para object store. Sem API de embedding. Sem dependência de nuvem.
 
-```sh
-curl -fsSL https://4alldb.com/install.sh | sh                    # Linux x86_64 / aarch64, serviço systemd
-docker run -d --name 4alldb -e FOURALLDB_ADMIN_PASSWORD='escolha-uma-senha-forte' ghcr.io/4alldb/4alldb
-```
-
-<p align="center"><img src="docs/brand/demo.gif" alt="Demonstração do 4allDB: insere um registro com documento, nota, grafo e arquivo e consulta os quatro em um FIND" width="100%"></p>
-
-Se o 4allDB for útil para você, uma ⭐ ajuda outras pessoas a encontrá-lo.
-
 ## Por que o 4allDB
 
 | O problema numa stack de IA típica | Como o 4allDB resolve |
@@ -50,26 +41,6 @@ Se o 4allDB for útil para você, uma ⭐ ajuda outras pessoas a encontrá-lo.
 | PDFs, imagens, áudio e arquivos compactados entram como blobs opacos; os metadados ficam noutro lugar. | **Camada de binários em stream com metadados automáticos.** Chunks FastCDC, verificação BLAKE3, zstd, deduplicação, leitura por faixa, e metadados extraídos injetados automaticamente em D, V e G. |
 | Chamadas de ferramentas por agentes falham com erros de texto inconsistentes e saída não determinística. | **Contrato pronto para agentes:** saída JSON com o mesmo conteúdo do texto, códigos de erro estáveis com linha/coluna/trecho/dica, parâmetros, `HELP`/`DESCRIBE`, consultas canceláveis, API HTTP com contrato OpenAPI e protocolo documentado. |
 | Auto-hospedar ou operar em rede isolada significa empilhar vários serviços pesados. | **Um binário pequeno.** 16,9 MB medidos para o servidor com a tabela de embedding, memória ociosa < 64 MiB, inicialização < 1 s, bind em loopback por padrão, TLS com troca de chaves pós-quântica híbrida. |
-
-## Comparação
-
-Onde o 4allDB se encaixa, e onde alternativas maduras vencem. Com base na documentação pública em dezembro de 2026; correções são bem-vindas em uma issue.
-
-| | 4allDB | PostgreSQL + pgvector + AGE | Qdrant | SurrealDB |
-|---|---|---|---|---|
-| Documentos JSON, busca vetorial, grafo | ✅ um registro, um comando | ✅ três extensões | vetores + payload | ✅ |
-| Embeddings gerados dentro do servidor, offline | ✅ modelo CPU embutido | ❌ externo | ❌ no cliente (FastEmbed) | ❌ externo |
-| Linguagem de grafo | subconjunto openCypher | openCypher (AGE) | ❌ | sintaxe própria |
-| Arquivos grandes: streaming, deduplicação, leitura por faixa, extração de metadados | ✅ | ❌ | ❌ | parcial |
-| Provas de registro/busca/ausência verificáveis offline | ✅ Merkle + ML-DSA-65 | ❌ | ❌ | ❌ |
-| Replicação, sharding, alta disponibilidade | ❌ nó único | ✅ | ✅ | ✅ |
-| Maturidade e ecossistema | pré-1.0, novo | décadas | maduro | maduro |
-
-## Integrações
-
-- **[Servidor MCP](https://github.com/4alldb/4alldb_mcp)** (stdio e Streamable HTTP) para Claude, Cursor e outros clientes MCP.
-- **[Nós comunitários do n8n](https://github.com/4alldb/n8n-nodes-4alldb)**: documentos, busca semântica, grafo e arquivos em workflows.
-- API HTTP com [contrato OpenAPI](docs/spec/http-api.yaml) e a crate Rust `fouralldb-client`.
 
 ## Para quem é
 
@@ -103,28 +74,12 @@ Um **registro** do 4allDB é a tupla **(D, V, G, B)**:
 
 ## Início rápido
 
-**Binários prontos** (Linux x86_64 e aarch64, glibc 2.31+: Debian 11+, Ubuntu 20.04+, RHEL 9+, Raspberry Pi OS 64 bits):
-
-```sh
-curl -fsSL https://4alldb.com/install.sh | sh   # confere o SHA-256, instala 4alldbd + 4alldb e inicia o serviço systemd
-sudo cat /etc/4alldb/4alldbd.env                # senha do primeiro administrador (somente root)
-4alldb --user admin
-```
-
-Tarballs, `SHA256SUMS` e `download-manifest.json` acompanham cada [release](https://github.com/4alldb/4alldb/releases/latest).
-
-**Docker** (amd64 e arm64). Dentro do container o servidor escuta só em loopback (bind remoto exige TLS); use o cliente incluído via `docker exec`:
-
-```sh
-docker run -d --name 4alldb -v 4alldb-data:/data -e FOURALLDB_ADMIN_PASSWORD='escolha-uma-senha-forte' ghcr.io/4alldb/4alldb
-docker exec -it -e FOURALLDB_PASSWORD='escolha-uma-senha-forte' 4alldb 4alldb --user admin
-```
-
-**A partir do código-fonte:** Rust stable 1.100+ e compilador C (zstd, aws-lc-rs); o workspace também compila em macOS/Windows.
+**Requisitos:** Linux x86_64 ou aarch64, Rust stable 1.100+, compilador C (zstd, aws-lc-rs), systemd para o instalador. O workspace também compila em macOS/Windows.
 
 ```sh
 git clone https://github.com/4alldb/4alldb.git 4alldb && cd 4alldb
 sudo scripts/install.sh            # compila release, instala /usr/local/bin/4alldbd e 4alldb, inicia o serviço systemd
+sudo cat /etc/4alldb/4alldbd.env   # senha do primeiro administrador (somente root)
 ```
 
 Sem systemd (árvore de build):
@@ -303,4 +258,4 @@ Detalhes em [LICENSING.md](LICENSING.md) (em inglês; o texto da [LICENSE](LICEN
 
 ## Comunidade
 
-[Contribuir](CONTRIBUTING.md) · [Código de conduta](CODE_OF_CONDUCT.md) · [Política de segurança](SECURITY.md) · [Discussões](https://github.com/4alldb/4alldb/discussions) · [Boas primeiras issues](https://github.com/4alldb/4alldb/labels/good%20first%20issue)
+[Contribuir](CONTRIBUTING.md) · [Código de conduta](CODE_OF_CONDUCT.md) · [Política de segurança](SECURITY.md)

@@ -4,7 +4,7 @@ Machine: Intel Core i5-7200U (2 cores / 4 threads, 2.5 GHz), 19 GiB RAM, **rotat
 
 | Target (vision) | Result | Status | How |
 |---|---|---|---|
-| Executable < 50 MB with embedding table | **16.9 MB** (`4alldbd`), 2.9 MB (`4alldb`); only libc/libm/libgcc_s | met | `scripts/check_release.sh` |
+| Executable < 150 MB with embedding table (ADR-0031) | **86.5 MiB** (`4alldbd`, x86_64 release asset 0.5.1; 84 MiB aarch64), 13.7 MiB (`4alldb`); only libc/libm/libgcc_s | met | `scripts/check_release.sh` |
 | Idle memory < 64 MB (no indexes/caches) | < 64 MiB (asserted) | met | TEST-PERF-idle-002 (E2E) |
 | Startup < 1 s, empty database | < 1 s (asserted, includes creating the first admin) | met | TEST-PERF-start-003 (E2E) |
 | GET by ID p99 < 1 ms (local, 100 000 records, TCP) | **p99 298 µs** (HDD), 174 µs (RAM); p50 ≈ 124 µs | met | TEST-PERF-get-004 |

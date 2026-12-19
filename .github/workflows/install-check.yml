@@ -1,0 +1,24 @@
+name: Install check
+# Runs the public one-line installer on clean machines with systemd, on both architectures.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/install-check.yml]
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - run: curl -fsSL https://4alldb.com/install.sh | sh
+      - run: |
+          4alldbd --version && 4alldb --version
+          sudo systemctl is-active 4alldbd
+          export FOURALLDB_PASSWORD="$(sudo sed -n 's/^FOURALLDB_ADMIN_PASSWORD=//p' /etc/4alldb/4alldbd.env | tr -d "'\"")"
+          4alldb --user admin -c "SHOW COLLECTIONS"

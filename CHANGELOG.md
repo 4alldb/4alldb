@@ -1,5 +1,4 @@
 ## [0.6.0] - 2026-12-19
-## [0.6.0] - 2026-12-19
 ### Added
 - Automatic note graph generation (ADR-0050, FR-133..FR-140)
   - Mention extraction: gazetteer, Hearst patterns, quotes, acronyms, capitalized phrases

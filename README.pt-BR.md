@@ -30,6 +30,15 @@ O 4allDB é um servidor de banco de dados autocontido, de nó único, para engen
 
 Sem banco vetorial externo. Sem banco de grafos separado. Sem cola para object store. Sem API de embedding. Sem dependência de nuvem.
 
+```sh
+curl -fsSL https://4alldb.com/install.sh | sh                    # Linux x86_64 / aarch64, serviço systemd
+docker run -d --name 4alldb -e FOURALLDB_ADMIN_PASSWORD='escolha-uma-senha-forte' ghcr.io/4alldb/4alldb
+```
+
+<p align="center"><img src="docs/brand/demo.gif" alt="Demonstração do 4allDB: um FIND filtra o documento JSON, busca a nota pelo significado e casa o grafo, com saída em texto e JSON" width="100%"></p>
+
+Se o 4allDB for útil para você, uma ⭐ ajuda outras pessoas a encontrá-lo.
+
 ## Por que o 4allDB
 
 | O problema numa stack de IA típica | Como o 4allDB resolve |
@@ -40,7 +49,27 @@ Sem banco vetorial externo. Sem banco de grafos separado. Sem cola para object s
 | Filtros estruturados, busca semântica, travessia de grafo e atributos de arquivo exigem quatro linguagens e middleware. | **Um statement 4QL combina tudo:** filtros `DOC.*`, busca híbrida `NOTE NEAR`, travessia `GRAPH MATCH`, condições `BINARY.*`/`META.*`, com `EXPLAIN` e códigos de erro estáveis. |
 | PDFs, imagens, áudio e arquivos compactados entram como blobs opacos; os metadados ficam noutro lugar. | **Camada de binários em stream com metadados automáticos.** Chunks FastCDC, verificação BLAKE3, zstd, deduplicação, leitura por faixa, e metadados extraídos injetados automaticamente em D, V e G. |
 | Chamadas de ferramentas por agentes falham com erros de texto inconsistentes e saída não determinística. | **Contrato pronto para agentes:** saída JSON com o mesmo conteúdo do texto, códigos de erro estáveis com linha/coluna/trecho/dica, parâmetros, `HELP`/`DESCRIBE`, consultas canceláveis, API HTTP com contrato OpenAPI e protocolo documentado. |
-| Auto-hospedar ou operar em rede isolada significa empilhar vários serviços pesados. | **Um binário pequeno.** 16,9 MB medidos para o servidor com a tabela de embedding, memória ociosa < 64 MiB, inicialização < 1 s, bind em loopback por padrão, TLS com troca de chaves pós-quântica híbrida. |
+| Auto-hospedar ou operar em rede isolada significa empilhar vários serviços pesados. | **Um binário autocontido.** 86,5 MiB medidos para o servidor com o modelo de embedding e os parsers (sem dependências além da libc), memória ociosa < 64 MiB, inicialização < 1 s, bind em loopback por padrão, TLS com troca de chaves pós-quântica híbrida. |
+
+## Comparação
+
+Onde o 4allDB se encaixa, e onde alternativas maduras vencem. Com base na documentação pública em dezembro de 2026; correções são bem-vindas em uma issue.
+
+| | 4allDB | PostgreSQL + pgvector + AGE | Qdrant | SurrealDB |
+|---|---|---|---|---|
+| Documentos JSON, busca vetorial, grafo | ✅ um registro, um comando | ✅ três extensões | vetores + payload | ✅ |
+| Embeddings gerados dentro do servidor, offline | ✅ modelo CPU embutido | ❌ externo | ❌ no cliente (FastEmbed) | ❌ externo |
+| Linguagem de grafo | subconjunto openCypher | openCypher (AGE) | ❌ | sintaxe própria |
+| Arquivos grandes: streaming, deduplicação, leitura por faixa, extração de metadados | ✅ | ❌ | ❌ | parcial |
+| Provas de registro/busca/ausência verificáveis offline | ✅ Merkle + ML-DSA-65 | ❌ | ❌ | ❌ |
+| Replicação, sharding, alta disponibilidade | ❌ nó único | ✅ | ✅ | ✅ |
+| Maturidade e ecossistema | pré-1.0, novo | décadas | maduro | maduro |
+
+## Integrações
+
+- **[Servidor MCP](https://github.com/4alldb/4alldb_mcp)** (stdio e Streamable HTTP) para Claude, Cursor e outros clientes MCP.
+- **[Nós comunitários do n8n](https://github.com/4alldb/n8n-nodes-4alldb)**: documentos, busca semântica, grafo e arquivos em workflows.
+- API HTTP com [contrato OpenAPI](docs/spec/http-api.yaml) e a crate Rust `fouralldb-client`.
 
 ## Para quem é
 
@@ -74,12 +103,28 @@ Um **registro** do 4allDB é a tupla **(D, V, G, B)**:
 
 ## Início rápido
 
-**Requisitos:** Linux x86_64 ou aarch64, Rust stable 1.100+, compilador C (zstd, aws-lc-rs), systemd para o instalador. O workspace também compila em macOS/Windows.
+**Binários prontos** (Linux x86_64 e aarch64, glibc 2.31+: Debian 11+, Ubuntu 20.04+, RHEL 9+, Raspberry Pi OS 64 bits):
+
+```sh
+curl -fsSL https://4alldb.com/install.sh | sh   # confere o SHA-256, instala 4alldbd + 4alldb e inicia o serviço systemd
+sudo cat /etc/4alldb/4alldbd.env                # senha do primeiro administrador (somente root)
+4alldb --user admin
+```
+
+Tarballs, `SHA256SUMS` e `download-manifest.json` acompanham cada [release](https://github.com/4alldb/4alldb/releases/latest).
+
+**Docker** (amd64 e arm64). Dentro do container o servidor escuta só em loopback (bind remoto exige TLS); use o cliente incluído via `docker exec`:
+
+```sh
+docker run -d --name 4alldb -v 4alldb-data:/data -e FOURALLDB_ADMIN_PASSWORD='escolha-uma-senha-forte' ghcr.io/4alldb/4alldb
+docker exec -it -e FOURALLDB_PASSWORD='escolha-uma-senha-forte' 4alldb 4alldb --user admin
+```
+
+**A partir do código-fonte:** Rust stable 1.100+ e compilador C (zstd, aws-lc-rs); o workspace também compila em macOS/Windows.
 
 ```sh
 git clone https://github.com/4alldb/4alldb.git 4alldb && cd 4alldb
 sudo scripts/install.sh            # compila release, instala /usr/local/bin/4alldbd e 4alldb, inicia o serviço systemd
-sudo cat /etc/4alldb/4alldbd.env   # senha do primeiro administrador (somente root)
 ```
 
 Sem systemd (árvore de build):
@@ -193,7 +238,7 @@ A API HTTP tem [contrato OpenAPI](docs/spec/http-api.yaml); outras linguagens po
 
 ### Operação, segurança e i18n
 
-- **Executável nativo único:** servidor `4alldbd` (~16,9 MB em release com o modelo) + CLI `4alldb` (~2,9 MB), unidade systemd incluída.
+- **Executável nativo único:** servidor `4alldbd` (~86,5 MiB em release com o modelo) + CLI `4alldb` (~13,7 MiB), unidade systemd incluída.
 - **Durabilidade à prova de crash:** registros comitados sobrevivem a kill/queda de energia; corrupção de chunk é detectada por BLAKE3; formato de armazenamento versionado (formato 3 atual).
 - **Segurança por padrão:** bind `127.0.0.1:16180`; bind remoto exige TLS (rustls) com troca de chaves pós-quântica híbrida `X25519MLKEM768` (com fallback para X25519 em clientes antigos); senha de admin em Argon2 e tokens de API; limites de statement/resultado/tempo/conexões/memória; redação de segredos no log de consultas lentas e na saída derivada; parsers 4QL e Cypher com fuzz.
 - **Backup e transferência:** `BACKUP TO` gera cópia consistente com o servidor rodando; `4alldbd restore` offline verifica cada arquivo e contagem contra `MANIFEST.json`; `EXPORT`/`IMPORT` geram bundles portáteis; `COMPACT` libera chunks sem referência.
@@ -206,7 +251,7 @@ Medido num notebook de 2 núcleos/4 threads com **disco SATA rotacional** (fsync
 
 | Cenário | Resultado |
 |---|---|
-| Executável do servidor com tabela de embedding | **16,9 MB** (CLI `4alldb`: 2,9 MB), só libc/libm/libgcc_s |
+| Executável do servidor com tabela de embedding | **86,5 MiB** x86_64 / 84 MiB aarch64 (CLI `4alldb`: 13,7 MiB), só libc/libm/libgcc_s |
 | Memória ociosa | **< 64 MiB** |
 | Inicialização, banco vazio | **< 1 s** |
 | `GET` por ID, p99 | **298 µs** em HDD · 174 µs em RAM |
@@ -258,4 +303,4 @@ Detalhes em [LICENSING.md](LICENSING.md) (em inglês; o texto da [LICENSE](LICEN
 
 ## Comunidade
 
-[Contribuir](CONTRIBUTING.md) · [Código de conduta](CODE_OF_CONDUCT.md) · [Política de segurança](SECURITY.md)
+[Contribuir](CONTRIBUTING.md) · [Código de conduta](CODE_OF_CONDUCT.md) · [Política de segurança](SECURITY.md) · [Discussões](https://github.com/4alldb/4alldb/discussions) · [Boas primeiras issues](https://github.com/4alldb/4alldb/labels/good%20first%20issue)

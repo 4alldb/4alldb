@@ -47,7 +47,7 @@ Everything is reachable through **4QL**, one statement language with parameters 
 | Trust and provenance for answers | Merkle log, signed checkpoints, `PROVE RECORD/FIND/ABSENCE RECORD`, offline verifier | [Evidence](guide/4ql-reference.md#29-evidence), [Evidence key](guide/operations.md#evidence-key) |
 | Hidden patterns, duplicates, communities, topics | Deterministic `DISCOVER` (17 kinds), `RELATED TO`, generated graph, derived overlay | [Discovery](guide/4ql-reference.md#30-discovery) |
 | Agent/tool calls with brittle text parsing | JSON CLI + HTTP API, stable codes with line/column/hint, parameters, cancellation, `HELP`/`DESCRIBE`, OpenAPI/wire-protocol specs | [Agents guide](guide/agents.md), [HTTP API](spec/http-api.yaml), [Protocol](spec/protocol.md) |
-| Self-hosted/air-gapped operations | Single native binary, 16.9 MB with model, < 64 MiB idle, CPU embeddings, systemd, backup/restore, TLS PQ hybrid | [Benchmarks](benchmarks.md), [Operations](guide/operations.md) |
+| Self-hosted/air-gapped operations | Single native binary, 86.5 MiB with model, < 64 MiB idle, CPU embeddings, systemd, backup/restore, TLS PQ hybrid | [Benchmarks](benchmarks.md), [Operations](guide/operations.md) |
 
 ## Feature map
 

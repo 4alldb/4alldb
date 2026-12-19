@@ -22,7 +22,14 @@ jobs:
     # Debian 11 = glibc 2.31: the binaries run on Debian 11+, Ubuntu 20.04+, RHEL 9+.
     container: debian:bullseye
     steps:
-      - run: apt-get update && apt-get install -y --no-install-recommends build-essential cmake perl git curl ca-certificates
+      # Debian 11 is past LTS: fall back to archive.debian.org when the default mirror no longer serves it.
+      - run: |
+          pkgs="build-essential cmake perl git curl ca-certificates"
+          if ! { apt-get update && apt-get install -y --no-install-recommends $pkgs; }; then
+            rm -f /etc/apt/sources.list.d/*
+            printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list
+            apt-get update && apt-get install -y --no-install-recommends $pkgs
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}

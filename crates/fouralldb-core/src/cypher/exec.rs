@@ -25,15 +25,8 @@ crate::flag::flag_enum! {
 
 type R<T> = Result<T, CypherError>;
 
-/// Labels and relationship types reserved for 4alldb (FR-61).
-const RESERVED_LABELS: [&str; 1] = ["Record"];
-const RESERVED_TYPES: [&str; 5] = [
-    "HAS_BINARY",
-    "OF_TYPE",
-    "REFERS_TO",
-    "LINKS_TO",
-    "IN_LANGUAGE",
-];
+/// Labels and relationship types reserved for 4alldb (FR-61, FR-134), from the ontology crate.
+use crate::engine::kg::ontology::{RESERVED_LABELS, RESERVED_TYPES};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Val {

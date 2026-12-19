@@ -573,6 +573,16 @@ pub enum Stmt {
     Evidence(EvidenceCmd),
     /// Control of the derived layer and of the secret quarantine (FR-105..FR-108).
     Derive(DeriveCmd),
+    /// `SHOW ONTOLOGY [ON c]`: the static versioned ontology catalog (FR-134).
+    ShowOntology {
+        collection: Option<String>,
+    },
+    /// `CHECK GRAPH [ON c] [KIND k] [TOP n]`: ontology audit and metrics (FR-139).
+    CheckGraph {
+        collection: Option<String>,
+        kind: Option<String>,
+        top: Option<Arg>,
+    },
     /// `DISCOVER [ON c] [KIND k] [TOP n]`: what the data says about itself (FR-109).
     Discover {
         collection: Option<String>,
@@ -682,6 +692,8 @@ impl Stmt {
                 DeriveCmd::Rule { pin: true, .. } => "PIN GRAPH RULE",
                 DeriveCmd::Rule { .. } => "DROP GRAPH RULE",
             },
+            Stmt::ShowOntology { .. } => "SHOW ONTOLOGY",
+            Stmt::CheckGraph { .. } => "CHECK GRAPH",
             Stmt::Discover { .. } => "DISCOVER",
             Stmt::Related { .. } => "RELATED",
             Stmt::ProveInsight { .. }

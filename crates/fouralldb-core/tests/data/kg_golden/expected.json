@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "mentions": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "tp": 66,
+    "fp": 0,
+    "fn": 0
+  },
+  "is_a": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "tp": 38,
+    "fp": 0,
+    "fn": 0
+  },
+  "aliases": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "tp": 5,
+    "fp": 0,
+    "fn": 0
+  },
+  "related": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "tp": 14,
+    "fp": 0,
+    "fn": 0
+  },
+  "review": [
+    "algorithm ~ algoritmo",
+    "decisao ~ decision",
+    "decree ~ decreto",
+    "feline ~ felino",
+    "infraestrutura ~ infrastructure",
+    "mustelid ~ mustelideo",
+    "planilha ~ plant",
+    "x b ~ x c"
+  ]
+}

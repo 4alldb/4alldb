@@ -53,11 +53,21 @@ fn the_first_record_of_an_empty_collection_gets_a_graph_without_a_graph_part() {
     let g = graph_of(&mut db, &o.ids[0]);
     assert!(labels(&g).contains(&"books".to_owned()), "{g}");
     assert_eq!(rels(&g, "HAS_TAGS"), 2, "{g}");
+    // Por quê: ADR-0050 (plano F3) gera MENTIONS a partir da NOTA; "Arrakis" (capitalizado no
+    // meio da sentença) passa a ser um Concept. As asserções de comportamento de FR-103 seguem.
+    assert_eq!(rels(&g, "MENTIONS"), 1, "{g}");
     assert_eq!(
         g["relationships"].as_array().unwrap().len(),
-        2,
-        "no other relation: {g}"
+        3,
+        "HAS_TAGS x2 + MENTIONS: {g}"
     );
+    let anchor = g["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["labels"].as_array().unwrap().iter().any(|l| l == "Record"))
+        .unwrap();
+    assert_eq!(anchor["properties"]["_graph_rules"], 2);
 }
 
 // @id TEST-INT-autog-002 @fr FR-103 @type INTEGRATION

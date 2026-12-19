@@ -478,10 +478,12 @@ pub(crate) fn check_graph_write_guards(
         )
     };
     let node_guard = |id: u64, n: &NodeData| -> Result<(), DbError> {
-        if n.labels
-            .iter()
-            .any(|l| l == "Record" || l == "Binary" || l == "MediaType")
-        {
+        if n.labels.iter().any(|l| {
+            l == "Binary"
+                || l == "MediaType"
+                || super::kg::ontology::reserved_label(l)
+                || super::kg::ontology::RESERVED_LABELS.contains(&l.as_str())
+        }) {
             return Err(DbError::new(
                 "GRF-FORBIDDEN",
                 &[(
@@ -508,16 +510,7 @@ pub(crate) fn check_graph_write_guards(
     let rel_guard = |id: u64, r: &RelData| -> Result<(), DbError> {
         // Generated relations (ADR-0041) are rewritten by the engine, never by a graph write.
         let generated = r.props.get("_auto") == Some(&Value::Bool(true));
-        if generated
-            || [
-                "HAS_BINARY",
-                "OF_TYPE",
-                "REFERS_TO",
-                "LINKS_TO",
-                "IN_LANGUAGE",
-            ]
-            .contains(&r.rel_type.as_str())
-        {
+        if generated || super::kg::ontology::reserved_type(&r.rel_type) {
             return Err(DbError::new(
                 "GRF-FORBIDDEN",
                 &[(

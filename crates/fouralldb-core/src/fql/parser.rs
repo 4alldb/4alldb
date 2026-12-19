@@ -260,6 +260,34 @@ impl P<'_> {
 
     fn statement(&mut self) -> R<Stmt> {
         let first = self.peek().cloned();
+        if self.eat_kw("CHECK") {
+            self.kw("GRAPH")?;
+            let collection = self.on_collection()?;
+            let kind = if self.eat_kw("KIND") {
+                match self.peek() {
+                    Some(Token {
+                        tok: Tok::Ident(s), ..
+                    }) => {
+                        let k = s.to_ascii_lowercase();
+                        self.pos += 1;
+                        Some(k)
+                    }
+                    _ => return self.fail("a kind such as metrics or violations"),
+                }
+            } else {
+                None
+            };
+            let top = if self.eat_kw("TOP") {
+                Some(self.int_arg()?)
+            } else {
+                None
+            };
+            return Ok(Stmt::CheckGraph {
+                collection,
+                kind,
+                top,
+            });
+        }
         if self.eat_kw("CREATE") {
             if self.eat_kw("DATABASE") {
                 let if_not_exists = if self.eat_kw("IF") {
@@ -405,6 +433,10 @@ impl P<'_> {
             });
         }
         if self.eat_kw("SHOW") {
+            if self.eat_kw("ONTOLOGY") {
+                let collection = self.on_collection()?;
+                return Ok(Stmt::ShowOntology { collection });
+            }
             if self.eat_kw("SECRETS") {
                 let collection = self.on_collection()?;
                 return Ok(Stmt::Derive(DeriveCmd::ShowSecrets { collection }));

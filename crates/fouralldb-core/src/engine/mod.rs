@@ -10,6 +10,7 @@ mod discover_graph;
 mod duplicates;
 mod evidence;
 mod ext;
+pub(crate) mod kg;
 mod features;
 mod group_commit;
 mod guard;
@@ -94,6 +95,8 @@ pub struct EngineConfig {
     pub guard: Option<std::sync::Arc<dyn WriteGuard>>,
     /// How much of the derived layer runs (ADR-0040).
     pub derive: DeriveMode,
+    /// Whether the note graph is generated (ADR-0050; default true).
+    pub note_graph: bool,
     /// Whether record writes are recorded in the evidence log (ADR-0034).
     pub evidence: EvidenceMode,
     /// Leaves between automatic checkpoints.
@@ -123,6 +126,7 @@ impl Default for EngineConfig {
             help: &[],
             guard: None,
             derive: DeriveMode::default(),
+            note_graph: true,
             evidence: EvidenceMode::default(),
             evidence_checkpoint_every: 256,
         }
@@ -686,6 +690,28 @@ impl Engine {
                 id,
                 ret,
             } => records::get(ctx, collection, id, ret),
+            Stmt::ShowOntology { collection } => {
+                kg::validate::show_ontology(ctx, collection.as_deref())
+            }
+            Stmt::CheckGraph {
+                collection,
+                kind,
+                top,
+            } => {
+                let lang = session.lang(stmt.options.language.as_deref());
+                let top = top
+                    .as_ref()
+                    .map(|a| ctx.bind_u64(a))
+                    .transpose()?
+                    .map(|n| n as usize);
+                kg::validate::check_graph(
+                    ctx,
+                    lang,
+                    collection.as_deref(),
+                    kind.as_deref(),
+                    top,
+                )
+            }
             Stmt::Discover {
                 collection,
                 kind,
@@ -849,6 +875,8 @@ fn required_role(s: &crate::fql::Stmt) -> Role {
         | Help { .. }
         | Stats
         | Discover { .. }
+        | ShowOntology { .. }
+        | CheckGraph { .. }
         | Related { .. }
         | ProveRecord { .. }
         | ProveAbsence { .. }
@@ -881,6 +909,11 @@ const _: () = {
     const fn assert_sync<T: Sync>() {}
     assert_sync::<Engine>();
 };
+
+/// Number of entries of the ontology catalog (classes + predicates), for tests and tooling.
+pub fn kg_len() -> u64 {
+    (kg::ontology::CLASSES.len() + kg::ontology::PREDICATES.len()) as u64
+}
 
 /// Acknowledges a write only after a shared fsync covers its commit (group commit, NFR-03).
 fn durable(ctx: &Ctx<'_>, done: Result<Outcome, DbError>) -> Result<Outcome, DbError> {

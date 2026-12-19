@@ -177,6 +177,7 @@ pub async fn start_edition(
             "auto" => fouralldb_core::engine::DeriveMode::Auto,
             _ => fouralldb_core::engine::DeriveMode::Suggest,
         },
+        note_graph: cfg.note_graph != "off",
         ..EngineConfig::default()
     };
     edition.engine_config(&cfg, &mut ecfg).map_err(invalid)?;

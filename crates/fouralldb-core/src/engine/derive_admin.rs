@@ -83,6 +83,7 @@ pub(crate) fn forget(tx: &redb::WriteTransaction, coll: &str) -> Result<(), DbEr
     for (k, _) in tx.scan(DV_RULES, &kv::key(&[coll.as_bytes()]))? {
         kv::del(tx, DV_RULES, &k)?;
     }
+    super::kg::forget(tx, coll)?;
     kv::del(tx, META, format!("discover:last:{coll}").as_bytes())
 }
 
@@ -228,6 +229,10 @@ pub(crate) fn run(ctx: &Ctx<'_>, cmd: &DeriveCmd) -> Result<Outcome, DbError> {
                 }
                 let report = discover::evaluate(&tx, c)?;
                 discover::store(&tx, c, &report, ctx.engine)?;
+                super::kg::forget(&tx, c)?;
+                if ctx.engine.cfg.note_graph {
+                    super::kg::mature(&tx, ctx.engine, c)?;
+                }
             }
             ctx.engine.commit_deferred(tx)?;
             Ok(counted(ctx, "rebuilt", colls.len() as u64))
@@ -271,6 +276,12 @@ fn regenerate(ctx: &Ctx<'_>, only: Option<&str>) -> Result<Outcome, DbError> {
     let mut changed = 0u64;
     for coll in &colls {
         let ids = record_ids(&kv::read(&e.db)?, coll)?;
+        let note_graph = e.cfg.note_graph && e.cfg.derive != super::DeriveMode::Off;
+        let kg_state = if note_graph {
+            Some(super::kg::load_state(&kv::read(&e.db)?, coll)?)
+        } else {
+            None
+        };
         for batch in ids.chunks(BATCH) {
             if ctx.cancelled() {
                 return Err(DbError::new("SRV-CANCELLED", &[]));
@@ -290,7 +301,7 @@ fn regenerate(ctx: &Ctx<'_>, only: Option<&str>) -> Result<Outcome, DbError> {
                     continue;
                 }
                 let before = evidence::compute(&tx, coll, id, &d)?.hash;
-                refresh_generated(&tx, id, coll, &d, None, None, e)?;
+                refresh_generated(&tx, id, coll, &d, None, None, e, kg_state.as_ref())?;
                 if evidence::compute(&tx, coll, id, &d)?.hash == before {
                     continue;
                 }

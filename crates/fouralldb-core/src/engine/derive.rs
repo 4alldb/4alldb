@@ -61,13 +61,21 @@ impl Engine {
     /// the derived layer hook in here; the queue itself is the contract (a row leaves only in
     /// the transaction that processed it).
     pub fn derive_step(&self, max: usize) -> Result<usize, DbError> {
-        // An empty queue costs a read, not a turn on the writer's lock.
-        if kv::read(&self.db)?.count(DV_QUEUE).map_or(true, |n| n == 0) {
+        // An empty queue still checks whether a collection is due for kg maturation.
+        let rkv = kv::read(&self.db)?;
+        let queued = rkv.count(DV_QUEUE)?;
+        let due = super::kg::due_collections(&rkv, &self.cfg)?;
+        drop(rkv);
+        if queued == 0 && due.is_empty() {
             return Ok(0);
         }
         let _guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
         let tx = self.db.begin_write().map_err(kv::storage)?;
-        let rows: Vec<(Vec<u8>, Vec<u8>)> = tx.scan(DV_QUEUE, &[])?.into_iter().take(max).collect();
+        let rows: Vec<(Vec<u8>, Vec<u8>)> = if queued == 0 {
+            Vec::new()
+        } else {
+            tx.scan(DV_QUEUE, &[])?.into_iter().take(max).collect()
+        };
         let batch: Vec<Vec<u8>> = rows.iter().map(|(k, _)| k.clone()).collect();
         // A collection that has doubled since its last pass gets its rules re-evaluated (auto mode).
         let touched: std::collections::BTreeSet<String> = rows
@@ -78,6 +86,9 @@ impl Engine {
             .collect();
         for coll in &touched {
             super::discover::mature(&tx, self, coll)?;
+        }
+        for coll in &due {
+            super::kg::mature(&tx, self, coll)?;
         }
         for k in &batch {
             kv::del(&tx, DV_QUEUE, k)?;

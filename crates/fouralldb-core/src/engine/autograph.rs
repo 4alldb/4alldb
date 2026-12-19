@@ -8,13 +8,14 @@
 
 use super::DbError;
 use super::graph::{self, KvGraph};
+use super::kg::{KgPlan, KgState};
 use super::kv::{Kv, RECORD_COLL};
 use crate::cypher::{Dir, GraphSource, NodeData, RelData, Uuid};
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Version of the rules below; stored on the anchor.
-pub(crate) const RULES: u64 = 1;
+pub(crate) const RULES: u64 = super::kg::ontology::KG_RULES;
 /// Generated relations per record (each adds at most one node).
 const MAX_ITEMS: usize = 16;
 /// Entities per list field and size limits of an entity value.
@@ -23,7 +24,7 @@ const MAX_CHARS: usize = 64;
 const MAX_WORDS: usize = 5;
 
 /// Fields whose short text value is an entity by name alone (folded: no accents, lower case).
-const ENTITY_FIELDS: &[&str] = &[
+pub(crate) const ENTITY_FIELDS: &[&str] = &[
     "author",
     "autor",
     "artist",
@@ -75,6 +76,18 @@ pub(crate) struct Opts<'a> {
     pub promoted: &'a HashSet<String>,
     /// Fields closed by the secret quarantine.
     pub secret: &'a HashSet<String>,
+    /// Learned note-graph state, loaded once per statement.
+    pub kg: Option<&'a KgState>,
+    /// Whether the note graph is generated (`note_graph` and `derive != off`).
+    pub note_graph: bool,
+}
+
+/// Endpoint of a generated concept→concept relation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EdgeNode {
+    pub key: String,
+    pub surface: String,
+    pub kind: &'static str,
 }
 
 /// A generated element.
@@ -92,6 +105,16 @@ pub(crate) enum Item {
         value: String,
         path: Option<String>,
         field: String,
+        extra: Vec<(&'static str, Value)>,
+        rel_props: Vec<(&'static str, Value)>,
+    },
+    /// `(:Concept {key: from})-[:<rel>]->(:Concept {key: to})`.
+    Edge {
+        rel: String,
+        from: EdgeNode,
+        to: EdgeNode,
+        field: String,
+        props: Vec<(&'static str, Value)>,
     },
 }
 
@@ -215,6 +238,8 @@ pub(crate) fn plan(
                         value: host,
                         path: None,
                         field: k.clone(),
+                        extra: Vec::new(),
+                        rel_props: Vec::new(),
                     });
                 }
                 continue;
@@ -235,6 +260,8 @@ pub(crate) fn plan(
                         value: key,
                         path: Some(k.clone()),
                         field: k.clone(),
+                        extra: Vec::new(),
+                        rel_props: Vec::new(),
                     });
                 }
             }
@@ -249,6 +276,8 @@ pub(crate) fn plan(
             value: lang.to_owned(),
             path: None,
             field: "note".into(),
+            extra: Vec::new(),
+            rel_props: Vec::new(),
         });
     }
     out
@@ -258,31 +287,33 @@ fn is_auto(r: &RelData) -> bool {
     r.props.get("_auto") == Some(&Value::Bool(true))
 }
 
-/// Removes the generated relations of an anchor and collects the nodes left unused.
+/// Removes every generated relation owned by the record (anchor and concept→concept edges) and
+/// collects the nodes left unused.
 fn clear(tx: &redb::WriteTransaction, rec: Uuid, anchor: u64) -> Result<(), DbError> {
-    let g = KvGraph { kv: tx };
-    let mut gone = Vec::new();
-    for rid in g.rels_of(anchor, Dir::Out) {
-        if let Some(r) = g.rel(rid)
-            && is_auto(&r)
-        {
-            gone.push((rid, r.to));
+    let (nodes, rels) = graph::owned(tx, rec)?;
+    let mut touched = Vec::new();
+    for rid in rels {
+        let Some(r) = (KvGraph { kv: tx }).rel(rid) else {
+            continue;
+        };
+        if is_auto(&r) {
+            touched.extend([r.from, r.to]);
+            graph::delete_rel(tx, rid)?;
         }
-    }
-    let targets: Vec<u64> = gone.iter().map(|(_, to)| *to).collect();
-    for (rid, _) in gone {
-        graph::delete_rel(tx, rid)?;
     }
     // A node this record created goes with its last relation; one another record still links to
     // stays (it is shared, FR-20).
-    let g = KvGraph { kv: tx };
-    for t in &targets {
-        let unused = g.rels_of(*t, Dir::Out).is_empty() && g.rels_of(*t, Dir::In).is_empty();
-        if unused && g.node(*t).is_some_and(|n| n.owner == Some(rec)) {
-            graph::delete_node(tx, *t)?;
+    for nid in nodes {
+        if nid == anchor {
+            continue;
+        }
+        let g = KvGraph { kv: tx };
+        let unused = g.rels_of(nid, Dir::Out).is_empty() && g.rels_of(nid, Dir::In).is_empty();
+        if unused && g.node(nid).is_some_and(|n| n.owner == Some(rec)) {
+            graph::delete_node(tx, nid)?;
         }
     }
-    graph::collect_garbage(tx, targets)
+    graph::collect_garbage(tx, touched)
 }
 
 fn declared_of(tx: &redb::WriteTransaction, anchor: u64) -> Declared {
@@ -317,6 +348,7 @@ fn node_for(
     prop: &str,
     value: &str,
     path: Option<&str>,
+    extra: &[(&'static str, Value)],
 ) -> Result<u64, DbError> {
     let g = KvGraph { kv: tx };
     let found = g
@@ -337,6 +369,9 @@ fn node_for(
     if let Some(p) = path {
         props.insert("path".into(), json!(p));
     }
+    for (k, v) in extra {
+        props.entry(*k).or_insert_with(|| v.clone());
+    }
     graph::put_node(
         tx,
         id,
@@ -347,6 +382,145 @@ fn node_for(
         },
     )?;
     Ok(id)
+}
+
+/// Converts a note plan into autograph items in the fixed order: mentions, IS_A, RELATED_TO,
+/// ALIAS_OF.
+fn note_items(plan: &KgPlan) -> Vec<Item> {
+    let mut out = Vec::new();
+    let mut surfaces: HashMap<&str, (String, &'static str)> = HashMap::new();
+    for m in &plan.mentions {
+        surfaces.insert(m.key.as_str(), (m.surface.clone(), m.kind));
+        out.push(Item::Node {
+            rel: "MENTIONS".into(),
+            label: "Concept",
+            prop: "key",
+            value: m.key.clone(),
+            path: None,
+            field: "note".into(),
+            extra: vec![
+                ("surface", json!(m.surface)),
+                ("kind", json!(m.kind)),
+            ],
+            rel_props: vec![("count", json!(m.count)), ("first", json!(m.first))],
+        });
+    }
+    for e in &plan.is_a {
+        let (Some((hs, hk)), Some((rs, rk))) = (
+            surfaces.get(e.hypo.as_str()).cloned(),
+            surfaces.get(e.hyper.as_str()).cloned(),
+        ) else {
+            continue;
+        };
+        out.push(Item::Edge {
+            rel: "IS_A".into(),
+            from: EdgeNode {
+                key: e.hypo.clone(),
+                surface: hs,
+                kind: hk,
+            },
+            to: EdgeNode {
+                key: e.hyper.clone(),
+                surface: rs,
+                kind: rk,
+            },
+            field: "note".into(),
+            props: vec![
+                ("pattern", json!(e.pattern)),
+                ("confidence", json!(e.confidence)),
+            ],
+        });
+    }
+    for e in &plan.related {
+        let (Some((asurf, akind)), Some((bsurf, bkind))) = (
+            surfaces.get(e.a.as_str()).cloned(),
+            surfaces.get(e.b.as_str()).cloned(),
+        ) else {
+            continue;
+        };
+        out.push(Item::Edge {
+            rel: "RELATED_TO".into(),
+            from: EdgeNode {
+                key: e.a.clone(),
+                surface: asurf,
+                kind: akind,
+            },
+            to: EdgeNode {
+                key: e.b.clone(),
+                surface: bsurf,
+                kind: bkind,
+            },
+            field: "note".into(),
+            props: vec![
+                ("pmi", json!(e.pmi)),
+                ("support", json!(e.support)),
+                ("window", json!("sentence")),
+            ],
+        });
+    }
+    for e in &plan.aliases {
+        out.push(Item::Edge {
+            rel: "ALIAS_OF".into(),
+            from: EdgeNode {
+                key: e.alias.clone(),
+                surface: e.alias_surface.clone(),
+                kind: e.alias_kind,
+            },
+            to: EdgeNode {
+                key: e.canonical.clone(),
+                surface: e.canonical_surface.clone(),
+                kind: e.canonical_kind,
+            },
+            field: "note".into(),
+            props: vec![
+                ("method", json!("fs-v1")),
+                ("score", json!(e.score)),
+            ],
+        });
+    }
+    out
+}
+
+fn apply_item(
+    tx: &redb::WriteTransaction,
+    rec: Uuid,
+    anchor: u64,
+    item: Item,
+    label: &mut Option<String>,
+) -> Result<(), DbError> {
+    match item {
+        Item::Label(l) => *label = Some(l),
+        Item::Refers { to, field } => put_rel(tx, rec, anchor, to, "REFERS_TO", &field, &[])?,
+        Item::Node {
+            rel,
+            label: lab,
+            prop,
+            value,
+            path,
+            field,
+            extra,
+            rel_props,
+        } => {
+            let to = node_for(tx, rec, lab, prop, &value, path.as_deref(), &extra)?;
+            put_rel(tx, rec, anchor, to, &rel, &field, &rel_props)?;
+        }
+        Item::Edge {
+            rel,
+            from,
+            to,
+            field,
+            props,
+        } => {
+            let concept = |n: &EdgeNode| -> Result<u64, DbError> {
+                let extra = [("surface", json!(n.surface)), ("kind", json!(n.kind))];
+                node_for(tx, rec, "Concept", "key", &n.key, None, &extra)
+            };
+            let from_id = concept(&from)?;
+            let to_id = concept(&to)?;
+            put_rel(tx, rec, from_id, to_id, &rel, &field, &props)?;
+        }
+    }
+    Ok(())
 }
 
 /// Rewrites the generated part of a record's graph. Call after the user's graph (if any) is
@@ -379,20 +553,14 @@ pub(crate) fn run(
                 .and_then(|_| graph::anchor_of(tx, id).ok().flatten())
         };
         for item in plan(coll, doc, note, &declared, &exists, rec, promoted) {
-            match item {
-                Item::Label(l) => label = Some(l),
-                Item::Refers { to, field } => put_rel(tx, rec, anchor, to, "REFERS_TO", &field)?,
-                Item::Node {
-                    rel,
-                    label,
-                    prop,
-                    value,
-                    path,
-                    field,
-                } => {
-                    let to = node_for(tx, rec, label, prop, &value, path.as_deref())?;
-                    put_rel(tx, rec, anchor, to, &rel, &field)?;
-                }
+            apply_item(tx, rec, anchor, item, &mut label)?;
+        }
+        if opts.note_graph
+            && let Some(state) = opts.kg
+        {
+            let kg_plan = super::kg::plan(doc, note, state, promoted, opts.secret, &declared.keys);
+            for item in note_items(&kg_plan) {
+                apply_item(tx, rec, anchor, item, &mut label)?;
             }
         }
     }
@@ -418,10 +586,14 @@ fn put_rel(
     to: u64,
     rel_type: &str,
     field: &str,
+    extra: &[(&'static str, Value)],
 ) -> Result<(), DbError> {
     let mut props = Map::new();
     props.insert("_auto".into(), Value::Bool(true));
     props.insert("field".into(), json!(field));
+    for (k, v) in extra {
+        props.insert((*k).into(), v.clone());
+    }
     let rid = KvGraph { kv: tx }.next_ids().1;
     graph::put_rel(
         tx,

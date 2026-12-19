@@ -460,6 +460,8 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
         | Stmt::Get { .. }
         | Stmt::Evidence(_)
         | Stmt::Derive(_)
+        | Stmt::ShowOntology { .. }
+        | Stmt::CheckGraph { .. }
         | Stmt::Discover { .. }
         | Stmt::Related { .. }
         | Stmt::ProveInsight { .. }
@@ -798,6 +800,16 @@ pub type HelpTopic = (&'static str, &'static str, &'static str);
 
 /// HELP topics: syntax and example are 4QL (language-neutral); the description is in the catalog.
 pub const HELP_TOPICS: &[HelpTopic] = &[
+    (
+        "CHECK GRAPH",
+        "CHECK GRAPH [ON collection] [KIND metrics|violations|review|all] [TOP n]",
+        "CHECK GRAPH ON books KIND violations;",
+    ),
+    (
+        "SHOW ONTOLOGY",
+        "SHOW ONTOLOGY [ON collection]",
+        "SHOW ONTOLOGY ON books;",
+    ),
     (
         "REGENERATE GRAPH",
         "REGENERATE GRAPH [ON collection]",

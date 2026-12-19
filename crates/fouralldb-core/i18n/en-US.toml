@@ -450,6 +450,16 @@
 "cli.codebase_usage" = "Usage: 4alldb ingest --codebase REPO [--database NAME] [--full] [--since REV] [--dry-run] [--json]"
 "cli.codebase_done" = "Codebase {project}: {files} file(s), {symbols} symbol(s), {deps} dependency record(s), {commits} new commit(s), {docs} doc(s), {findings} finding(s) indexed at {head}."
 
+"insight.kg.metric" = "Graph metric {name}: {value}."
+"insight.kg.violation" = "Ontology violation {code} on {subject} ({predicate}): {detail}."
+"insight.kg.review" = "Alias candidate {a} ~ {b}, score {score}."
+"help.check_graph" = "Audits the generated graph against the ontology and shows metrics, violations and the review queue."
+"help.show_ontology" = "Shows the classes, predicates, domain/range and rules of the graph ontology."
+"summary.check_graph" = "{count} graph check rows."
+"summary.show_ontology" = "{count} ontology entries."
+
+
+
 ["summary.kind.collections"]
 one = "Found 1 collection."
 other = "Found {count} collections."

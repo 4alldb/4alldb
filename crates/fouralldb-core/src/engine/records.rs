@@ -740,6 +740,12 @@ pub(crate) fn insert(
     }
     let _guard = write_lock(ctx);
     let tx = begin(ctx)?;
+    let note_graph = ctx.engine.cfg.note_graph && ctx.engine.cfg.derive != super::DeriveMode::Off;
+    let kg_state = if note_graph {
+        Some(super::kg::load_state(&tx, coll)?)
+    } else {
+        None
+    };
     let now = ctx.now();
     let mut ids = Vec::new();
     // `title`, else `name`, of each stored document: names the rows of the insert result.
@@ -804,6 +810,8 @@ pub(crate) fn insert(
             mode,
             promoted: &promoted,
             secret: &secret,
+            kg: kg_state.as_ref(),
+            note_graph,
         };
         autograph::run(&tx, id, anchor, coll, &d, &p.note.text, &opts)?;
         index_put(&tx, coll, id, &d)?;
@@ -879,6 +887,7 @@ pub(crate) fn refresh_generated(
     // `Some(no_auto)` when the GRAPH part was replaced by this statement.
     graph_part: Option<bool>,
     e: &super::Engine,
+    kg_state: Option<&super::kg::KgState>,
 ) -> Result<(), DbError> {
     let Some(anchor) = graph::anchor_of(tx, id)? else {
         return Ok(());
@@ -915,6 +924,8 @@ pub(crate) fn refresh_generated(
         mode,
         promoted: &promoted,
         secret: &secret,
+        kg: kg_state,
+        note_graph: kg_state.is_some(),
     };
     autograph::run(tx, id, anchor, coll, d, &text, &opts)
 }
@@ -1845,6 +1856,14 @@ pub(crate) fn update(
         }
     }
     let tx = begin(ctx)?;
+    let note_graph = ctx.engine.cfg.note_graph && ctx.engine.cfg.derive != super::DeriveMode::Off;
+    let mut kg_states: std::collections::HashMap<String, super::kg::KgState> =
+        std::collections::HashMap::new();
+    if note_graph {
+        for (coll, _) in &sel {
+            kg_states.insert(coll.clone(), super::kg::load_state(&tx, coll)?);
+        }
+    }
     let now = ctx.now();
     let mut new_vectors: Vec<(String, Uuid)> = Vec::new();
     let mut changes = Vec::new();
@@ -1964,6 +1983,7 @@ pub(crate) fn update(
                     note.as_ref(),
                     graph_changed.then_some(graph_no_auto),
                     ctx.engine,
+                    kg_states.get(coll),
                 )?;
             }
             d.insert("_version".into(), json!(version + 1));

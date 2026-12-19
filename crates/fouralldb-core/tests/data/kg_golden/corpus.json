@@ -1,0 +1,617 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "id": "g001",
+      "lang": "pt-BR",
+      "note": "A capivara é um mamífero. O mamífero, como a capivara e a lontra, vive na América do Sul.",
+      "mentions": [
+        "capivara",
+        "lontra",
+        "mamifero",
+        "america do sul"
+      ],
+      "is_a": [
+        [
+          "capivara",
+          "mamifero"
+        ],
+        [
+          "lontra",
+          "mamifero"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "capivara",
+          "mamifero"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g002",
+      "lang": "pt-BR",
+      "note": "A lontra é um mustelídeo. O mustelídeo vive perto do rio.",
+      "mentions": [
+        "lontra",
+        "mustelideo"
+      ],
+      "is_a": [
+        [
+          "lontra",
+          "mustelideo"
+        ]
+      ],
+      "aliases": [],
+      "related": [],
+      "forbidden": []
+    },
+    {
+      "id": "g003",
+      "lang": "pt-BR",
+      "note": "A árvore é um vegetal. O vegetal, como a árvore e a samambaia, cresce na floresta.",
+      "mentions": [
+        "arvore",
+        "vegetal",
+        "samambaia"
+      ],
+      "is_a": [
+        [
+          "arvore",
+          "vegetal"
+        ],
+        [
+          "samambaia",
+          "vegetal"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "arvore",
+          "vegetal"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g004",
+      "lang": "pt-BR",
+      "note": "O Felino também conhecido como Gato, aparece aqui. O Gato é um mamífero.",
+      "mentions": [
+        "felino",
+        "mamifero"
+      ],
+      "is_a": [
+        [
+          "felino",
+          "mamifero"
+        ]
+      ],
+      "aliases": [
+        [
+          "felino",
+          "gato"
+        ]
+      ],
+      "related": [],
+      "forbidden": []
+    },
+    {
+      "id": "g005",
+      "lang": "pt-BR",
+      "note": "O contrato é um documento. O documento, como o contrato e o pacto, tem valor legal.",
+      "mentions": [
+        "contrato",
+        "documento",
+        "pacto"
+      ],
+      "is_a": [
+        [
+          "contrato",
+          "documento"
+        ],
+        [
+          "pacto",
+          "documento"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "contrato",
+          "documento"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g006",
+      "lang": "pt-BR",
+      "note": "A lei é uma norma. A norma, como a lei e o decreto, rege a conduta.",
+      "mentions": [
+        "lei",
+        "norma",
+        "decreto"
+      ],
+      "is_a": [
+        [
+          "lei",
+          "norma"
+        ],
+        [
+          "decreto",
+          "norma"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "lei",
+          "norma"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g007",
+      "lang": "pt-BR",
+      "note": "A sentença é uma decisão. A decisão, como a sentença e o despacho, encerra o processo.",
+      "mentions": [
+        "sentenca",
+        "decisao",
+        "despacho"
+      ],
+      "is_a": [
+        [
+          "sentenca",
+          "decisao"
+        ],
+        [
+          "despacho",
+          "decisao"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "sentenca",
+          "decisao"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g008",
+      "lang": "pt-BR",
+      "note": "O Acórdão também conhecido como Veredito, aparece aqui. O Acórdão é uma decisão.",
+      "mentions": [
+        "acordao",
+        "decisao"
+      ],
+      "is_a": [
+        [
+          "acordao",
+          "decisao"
+        ]
+      ],
+      "aliases": [
+        [
+          "acordao",
+          "veredito"
+        ]
+      ],
+      "related": [],
+      "forbidden": []
+    },
+    {
+      "id": "g009",
+      "lang": "pt-BR",
+      "note": "O sistema guarda \"ghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2\" sem mostrar. O sistema é uma aplicação.",
+      "mentions": [
+        "sistema",
+        "aplicacao"
+      ],
+      "is_a": [
+        [
+          "sistema",
+          "aplicacao"
+        ]
+      ],
+      "aliases": [],
+      "related": [],
+      "forbidden": [
+        "ghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2",
+        "ghp"
+      ]
+    },
+    {
+      "id": "g010",
+      "lang": "pt-BR",
+      "note": "O evento ocorreu em 2020-01-01 e o registro \"018f3c2e-7a41-7c3b-9d52-4e8a1b6f0c27\" existe. Os termos \"x b\" e \"x c\" aparecem. A rede é uma infraestrutura.",
+      "mentions": [
+        "rede",
+        "infraestrutura",
+        "x b",
+        "x c"
+      ],
+      "is_a": [
+        [
+          "rede",
+          "infraestrutura"
+        ]
+      ],
+      "aliases": [],
+      "related": [],
+      "forbidden": [
+        "2020-01-01",
+        "018f3c2e-7a41-7c3b-9d52-4e8a1b6f0c27",
+        "the",
+        "of",
+        "de",
+        "a"
+      ]
+    },
+    {
+      "id": "g011",
+      "lang": "pt-BR",
+      "note": "Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação. Os dados são uma informação.",
+      "mentions": [
+        "dados",
+        "informacao"
+      ],
+      "is_a": [
+        [
+          "dados",
+          "informacao"
+        ]
+      ],
+      "aliases": [],
+      "related": [],
+      "forbidden": [],
+      "hub": "dados"
+    },
+    {
+      "id": "g012",
+      "lang": "pt-BR",
+      "note": "O algoritmo é uma ferramenta. A ferramenta, como o algoritmo e a planilha, ajuda o usuário.",
+      "mentions": [
+        "algoritmo",
+        "ferramenta",
+        "planilha"
+      ],
+      "is_a": [
+        [
+          "algoritmo",
+          "ferramenta"
+        ],
+        [
+          "planilha",
+          "ferramenta"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "algoritmo",
+          "ferramenta"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g013",
+      "lang": "en-US",
+      "note": "The capybara is a mammal. The mammal, such as the capybara and the otter, lives in South America.",
+      "mentions": [
+        "capybara",
+        "mammal",
+        "otter",
+        "south america"
+      ],
+      "is_a": [
+        [
+          "capybara",
+          "mammal"
+        ],
+        [
+          "otter",
+          "mammal"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "capybara",
+          "mammal"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g014",
+      "lang": "en-US",
+      "note": "The otter is a mustelid. The mustelid lives near the river.",
+      "mentions": [
+        "otter",
+        "mustelid"
+      ],
+      "is_a": [
+        [
+          "otter",
+          "mustelid"
+        ]
+      ],
+      "aliases": [],
+      "related": [],
+      "forbidden": []
+    },
+    {
+      "id": "g015",
+      "lang": "en-US",
+      "note": "The tree is a plant. The plant, such as the tree and the fern, grows in the forest.",
+      "mentions": [
+        "tree",
+        "plant",
+        "fern"
+      ],
+      "is_a": [
+        [
+          "tree",
+          "plant"
+        ],
+        [
+          "fern",
+          "plant"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "plant",
+          "tree"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g016",
+      "lang": "en-US",
+      "note": "The Feline also known as Cat, appears here. The Cat is a mammal.",
+      "mentions": [
+        "cat",
+        "mammal"
+      ],
+      "is_a": [
+        [
+          "cat",
+          "mammal"
+        ]
+      ],
+      "aliases": [
+        [
+          "cat",
+          "feline"
+        ]
+      ],
+      "related": [],
+      "forbidden": []
+    },
+    {
+      "id": "g017",
+      "lang": "en-US",
+      "note": "The charter is a covenant. The covenant, such as the charter and the clause, has legal force.",
+      "mentions": [
+        "charter",
+        "covenant",
+        "clause"
+      ],
+      "is_a": [
+        [
+          "charter",
+          "covenant"
+        ],
+        [
+          "clause",
+          "covenant"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "charter",
+          "covenant"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g018",
+      "lang": "en-US",
+      "note": "The law is a rule. The rule, such as the law and the decree, governs conduct.",
+      "mentions": [
+        "law",
+        "rule",
+        "decree"
+      ],
+      "is_a": [
+        [
+          "law",
+          "rule"
+        ],
+        [
+          "decree",
+          "rule"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "law",
+          "rule"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g019",
+      "lang": "en-US",
+      "note": "The order is a writ. The writ, such as the order and the summons, closes the case.",
+      "mentions": [
+        "order",
+        "writ",
+        "summons"
+      ],
+      "is_a": [
+        [
+          "order",
+          "writ"
+        ],
+        [
+          "summons",
+          "writ"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "order",
+          "writ"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g020",
+      "lang": "en-US",
+      "note": "The Verdict also known as Ruling, appears here. The Verdict is a decision.",
+      "mentions": [
+        "decision",
+        "ruling"
+      ],
+      "is_a": [
+        [
+          "ruling",
+          "decision"
+        ]
+      ],
+      "aliases": [
+        [
+          "ruling",
+          "verdict"
+        ]
+      ],
+      "related": [],
+      "forbidden": []
+    },
+    {
+      "id": "g021",
+      "lang": "en-US",
+      "note": "The algorithm is a tool. The tool, such as the algorithm and the spreadsheet, helps the user.",
+      "mentions": [
+        "algorithm",
+        "tool",
+        "spreadsheet"
+      ],
+      "is_a": [
+        [
+          "algorithm",
+          "tool"
+        ],
+        [
+          "spreadsheet",
+          "tool"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "algorithm",
+          "tool"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g022",
+      "lang": "en-US",
+      "note": "The network is an infrastructure. The infrastructure, such as the network and the server, runs services.",
+      "mentions": [
+        "network",
+        "infrastructure",
+        "server"
+      ],
+      "is_a": [
+        [
+          "network",
+          "infrastructure"
+        ],
+        [
+          "server",
+          "infrastructure"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "infrastructure",
+          "network"
+        ]
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "g023",
+      "lang": "en-US",
+      "note": "The Machine also known as Engine, appears here. The Engine is a tool.",
+      "mentions": [
+        "engine",
+        "tool"
+      ],
+      "is_a": [
+        [
+          "engine",
+          "tool"
+        ]
+      ],
+      "aliases": [
+        [
+          "engine",
+          "machine"
+        ]
+      ],
+      "related": [],
+      "forbidden": []
+    },
+    {
+      "id": "g024",
+      "lang": "en-US",
+      "note": "The database is a system. The system, such as the database and the index, stores records.",
+      "mentions": [
+        "database",
+        "system",
+        "index"
+      ],
+      "is_a": [
+        [
+          "database",
+          "system"
+        ],
+        [
+          "index",
+          "system"
+        ]
+      ],
+      "aliases": [],
+      "related": [
+        [
+          "database",
+          "system"
+        ]
+      ],
+      "forbidden": []
+    }
+  ]
+}

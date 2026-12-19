@@ -61,6 +61,8 @@ pub struct Config {
     pub storage_path: Option<PathBuf>,
     /// Derived layer: `off`, `suggest` or `auto` (ADR-0040).
     pub derive: String,
+    /// Generated note graph: `on` or `off` (ADR-0050).
+    pub note_graph: String,
     /// Evidence log: `enforce` or `off` (ADR-0034).
     pub evidence: String,
     /// Leaves between automatic checkpoints.
@@ -101,6 +103,7 @@ impl Default for Config {
             storage_segment_mib: 64,
             storage_path: None,
             derive: "suggest".into(),
+            note_graph: "on".into(),
             evidence: "enforce".into(),
             evidence_checkpoint_every: 256,
             binaries: Default::default(),
@@ -135,7 +138,7 @@ fn bad(key: &str, detail: impl Into<String>) -> ConfigError {
 }
 
 /// Recognized keys (TOML names; env is `FOURALLDB_` + upper case; flags are `--` + dashes).
-pub const KEYS: [&str; 37] = [
+pub const KEYS: [&str; 38] = [
     "bind",
     "port",
     "http_port",
@@ -160,6 +163,7 @@ pub const KEYS: [&str; 37] = [
     "workers",
     "db_cache_mib",
     "derive",
+    "note_graph",
     "evidence",
     "evidence_checkpoint_every",
     "storage_layout",
@@ -327,6 +331,12 @@ impl Config {
                     return Err(bad(key, "use off, suggest or auto".to_owned()));
                 }
                 self.derive = v.to_owned();
+            }
+            "note_graph" => {
+                if !matches!(v, "on" | "off") {
+                    return Err(bad(key, "use on or off".to_owned()));
+                }
+                self.note_graph = v.to_owned();
             }
             _ if key.starts_with("binaries_")
                 && (key.contains("secret") || key.contains("key_id") || key.contains("token")) =>

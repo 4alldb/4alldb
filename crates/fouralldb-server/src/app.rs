@@ -209,6 +209,7 @@ fn transfer(kind: &str, args: &[String], lang: Lang, edition: &dyn Edition) -> E
             );
         }
     };
+    cfg.note_graph = config.note_graph != "off";
     if let Err(e) = edition.engine_config(&config, &mut cfg) {
         return fail(
             lang,

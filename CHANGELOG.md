@@ -1,3 +1,31 @@
+## [0.6.0] - 2026-12-19
+## [0.6.0] - 2026-12-19
+### Added
+- Automatic note graph generation (ADR-0050, FR-133..FR-140)
+  - Mention extraction: gazetteer, Hearst patterns, quotes, acronyms, capitalized phrases
+  - Hyponymy: IS_A edges via heuristics patterns (EN/PT)
+  - Co-occurrence: PPMI-based RELATED_TO edges per sentence
+  - Alias resolution: Fellegi–Sunter blocking + union-find canonicalization
+  - Ontology validation: domain/range, cardinality, functional, acyclicity, uniqueness, datatype
+  - SHACL-style CHECK GRAPH and SHOW ONTOLOGY commands
+  - Deterministic graph generation without LLM/IA/embeddings
+  - 88-element cap per record (32 mentions + 16 IS_A + 16 RELATED_TO + 8 ALIAS_OF)
+  - Secret guard: credential fields/values never become graph nodes
+  - Derive modes: auto/suggest/off
+  - Config: `note_graph = "on"/"off"`
+
+### Changed
+- Refactored lexical tokenizer with spans/sentences/views
+- Refactored ontology: single source of truth for reserved types/labels
+- Improved INSERT performance: kg::plan loaded once per statement
+- Graph write guards: RESERVED_TYPES enforced in graph write
+- Derive step maturation on empty queue (auto mode)
+
+### Fixed
+- Dependency alignment across editions
+- Registry consistency across en-US/pt-BL catalogs
+- Graph regeneration determinism
+
 # Changelog
 
 ## [0.5.1] - 2026-12-18

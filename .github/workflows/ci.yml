@@ -1,0 +1,26 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # ingest E2E tests drive pdftotext/pdftoppm and tesseract (por+eng), as on a user machine.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-por tesseract-ocr-eng
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Same split as scripts/ci.sh: the CLI E2E suite drives one server per test.
+      - run: cargo test --workspace --exclude fouralldb-cli
+      - run: cargo test -p fouralldb-cli -- --test-threads=1
+      # docs/up and traceability live in the private repository, so trace_check/check_links run locally only.
+      - run: scripts/check_maintenance.sh && scripts/check_secrets.sh && scripts/check_spdx.sh && scripts/check_i18n.sh

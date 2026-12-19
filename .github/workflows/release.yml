@@ -1,0 +1,128 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and attach assets to (e.g. v0.5.1)
+        required: true
+permissions:
+  contents: read
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    # Debian 11 = glibc 2.31: the binaries run on Debian 11+, Ubuntu 20.04+, RHEL 9+.
+    container: debian:bullseye
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends build-essential cmake perl git curl ca-certificates
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - run: curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+      - run: |
+          . "$HOME/.cargo/env"
+          cargo build --release --locked --bin 4alldbd --bin 4alldb
+          ver="${TAG#v}"
+          name="4alldb-$ver-linux-${{ matrix.arch }}.tar.gz"
+          tar -czf "$name" -C target/release 4alldbd 4alldb
+          echo "NAME=$name" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ env.NAME }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - working-directory: dist
+        run: |
+          ver="${TAG#v}"
+          sha256sum *.tar.gz > SHA256SUMS
+          # Contract read by the website (4alldb_webpage scripts/fetch-release.sh).
+          jq -Rn --arg v "$ver" '{version:$v, artifacts:[inputs | split("  ") | {platform:(.[1] | capture("-(?<p>linux-[a-z0-9_]+)\\.tar\\.gz$").p), filename:.[1], sha256:.[0]}]}' SHA256SUMS > download-manifest.json
+          cat download-manifest.json
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "4alldb $ver" --notes "See CHANGELOG.md."
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber *.tar.gz SHA256SUMS download-manifest.json
+
+  verify:
+    needs: publish
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container: debian:bookworm
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates jq
+      - name: Download published asset, check SHA-256, start the server
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          curl -fsSL "$base/download-manifest.json" -o m.json
+          file=$(jq -r '.artifacts[] | select(.platform=="linux-${{ matrix.arch }}") | .filename' m.json)
+          sum=$(jq -r '.artifacts[] | select(.platform=="linux-${{ matrix.arch }}") | .sha256' m.json)
+          curl -fsSL "$base/$file" -o "$file"
+          echo "$sum  $file" | sha256sum -c
+          tar -xzf "$file"
+          ./4alldbd --version && ./4alldb --version
+          FOURALLDB_ADMIN_PASSWORD=ci-smoke-password-1 ./4alldbd --port 0 --data-dir ./data > log 2>&1 &
+          for _ in $(seq 100); do grep -q "is ready on" log && break; sleep 0.1; done
+          cat log; grep -q "is ready on" log
+
+  docker:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # Workflow ref, not the tag: deploy/docker/Dockerfile may postdate older tags.
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          ver="${TAG#v}"
+          for pair in amd64:x86_64 arm64:aarch64; do
+            mkdir -p "ctx/${pair%%:*}" && tar -xzf "dist/4alldb-$ver-linux-${pair##*:}.tar.gz" -C "ctx/${pair%%:*}"
+          done
+          mkdir -p ctx/data && cp deploy/docker/Dockerfile ctx/
+          echo "VER=$ver" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ctx
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ env.VER }},ghcr.io/${{ github.repository }}:latest
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+      - name: Smoke-test the pushed image
+        run: |
+          img="ghcr.io/${{ github.repository }}:${{ env.VER }}"
+          docker run -d --name smoke -e FOURALLDB_ADMIN_PASSWORD=ci-smoke-password-1 "$img"
+          for _ in $(seq 100); do docker logs smoke 2>&1 | grep -q "is ready on" && break; sleep 0.2; done
+          docker logs smoke 2>&1; docker logs smoke 2>&1 | grep -q "is ready on"
+          docker exec -e FOURALLDB_PASSWORD=ci-smoke-password-1 smoke 4alldb --user admin -c "SHOW COLLECTIONS"

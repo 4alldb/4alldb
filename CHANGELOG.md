@@ -1,3 +1,16 @@
+## [Unreleased]
+### Added
+- `D`, `V`, `G` and `B` stand for `DOC`, `NOTE`, `GRAPH` and `BINARY` wherever a statement names a
+  part of a record: `INSERT ... D {...} V '...'`, `RETURN D, D.title, V.passages`,
+  `WHERE D.year < 1970 AND V NEAR '...' AND G MATCH (...) AND B.size > 0`, `SET D.x = 1`,
+  `REMOVE B`, `FETCH B FROM ...`. Columns, JSON and errors keep the long names; command names
+  (`GRAPH WRITE`, `CHECK GRAPH`) take no alias.
+
+### Changed
+- `WHERE`, `ORDER BY` and `RETURN` read `d.x`, `v`, `g` and `b.x` as the alias: `WHERE D.title = 'x'`
+  used to compare a field literally named `D.title` and matched nothing. A top-level field named
+  `d`, `v`, `g` or `b` is written `DOC.d`.
+
 ## [0.6.1] - 2026-12-19
 ### Fixed
 - Vector index load no longer runs inside the statement: a collection is loaded once, on a

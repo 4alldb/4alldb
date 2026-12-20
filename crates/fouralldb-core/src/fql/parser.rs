@@ -122,6 +122,23 @@ impl P<'_> {
         }
         yes
     }
+    /// `DOC`, `NOTE`, `GRAPH` or `BINARY`, or its alias `D`, `V`, `G` or `B` (FR-141).
+    fn eat_part(&mut self, long: &str) -> bool {
+        let short = match long {
+            "DOC" => "D",
+            "NOTE" => "V",
+            "GRAPH" => "G",
+            _ => "B",
+        };
+        self.eat_kw(long) || self.eat_kw(short)
+    }
+    fn part(&mut self, long: &str) -> R<()> {
+        if self.eat_part(long) {
+            Ok(())
+        } else {
+            self.fail(long)
+        }
+    }
     fn sym(&mut self, s: &str) -> R<()> {
         if self.eat_sym(s) {
             Ok(())
@@ -583,7 +600,7 @@ impl P<'_> {
             });
         }
         if self.eat_kw("FETCH") {
-            self.kw("BINARY")?;
+            self.part("BINARY")?;
             self.kw("FROM")?;
             let collection = self.coll_name("collection name")?;
             self.kw("ID")?;
@@ -1184,7 +1201,7 @@ impl P<'_> {
 
     /// `DOC.path`.
     fn doc_ref(&mut self) -> R<DocPath> {
-        self.kw("DOC")?;
+        self.part("DOC")?;
         self.sym(".")?;
         self.doc_path()
     }
@@ -1195,15 +1212,15 @@ impl P<'_> {
         let mut require = RequireMatch::No;
         let mut no_auto = false;
         loop {
-            if self.eat_kw("DOC") {
+            if self.eat_part("DOC") {
                 doc = Some(self.json_or_param()?);
-            } else if self.eat_kw("NOTE") {
+            } else if self.eat_part("NOTE") {
                 note = Some(self.text()?);
-            } else if self.eat_kw("GRAPH") {
+            } else if self.eat_part("GRAPH") {
                 graph = Some(self.text()?);
                 require = self.require_match()?;
                 no_auto = self.no_auto()?;
-            } else if self.eat_kw("BINARY") {
+            } else if self.eat_part("BINARY") {
                 self.kw("STREAM")?;
                 let source = self.text_arg()?;
                 binary = Some(BinarySpec {
@@ -1244,7 +1261,7 @@ impl P<'_> {
             return Ok(v);
         }
         loop {
-            v.push(if self.eat_kw("DOC") {
+            v.push(if self.eat_part("DOC") {
                 if self.eat_sym(".") {
                     Projection::Path(self.doc_path()?)
                 } else {
@@ -1252,7 +1269,7 @@ impl P<'_> {
                 }
             } else if self.eat_kw("META") {
                 Projection::Path(self.meta_path()?)
-            } else if self.eat_kw("NOTE") {
+            } else if self.eat_part("NOTE") {
                 if self.eat_sym(".") {
                     if !self.eat_kw("passages") {
                         return self.fail("passages");
@@ -1261,13 +1278,13 @@ impl P<'_> {
                 } else {
                     Projection::Note
                 }
-            } else if self.eat_kw("GRAPH") {
+            } else if self.eat_part("GRAPH") {
                 Projection::Graph
             } else if self.eat_kw("SCORE") {
                 Projection::Score
             } else if self.eat_kw("ID") {
                 Projection::Id
-            } else if self.eat_kw("BINARY") {
+            } else if self.eat_part("BINARY") {
                 if self.eat_sym(".") {
                     Projection::Binary(Some(self.ident("binary field")?))
                 } else {
@@ -1335,14 +1352,14 @@ impl P<'_> {
     /// Path of a WHERE/ORDER BY atom (FR-74/FR-75): `DOC.x`, `META.x` ≡ `DOC._x`,
     /// `BINARY.x`, or a bare dotted path for `FIND <kind>`.
     fn cond_path(&mut self) -> R<DocPath> {
-        if self.eat_kw("DOC") {
+        if self.eat_part("DOC") {
             self.sym(".")?;
             return self.doc_path();
         }
         if self.eat_kw("META") {
             return self.meta_path();
         }
-        if self.eat_kw("BINARY") {
+        if self.eat_part("BINARY") {
             self.sym(".")?;
             let f = self.ident("binary field")?;
             let (at, _) = self.here();
@@ -1433,18 +1450,18 @@ impl P<'_> {
             return Ok(UpdateAction::Unset(self.doc_ref()?));
         }
         if self.eat_kw("REPLACE") {
-            self.kw("DOC")?;
+            self.part("DOC")?;
             return Ok(UpdateAction::ReplaceDoc(self.json_or_param()?));
         }
-        if self.eat_kw("NOTE") {
+        if self.eat_part("NOTE") {
             return Ok(UpdateAction::Note(self.text()?));
         }
-        if self.eat_kw("GRAPH") {
+        if self.eat_part("GRAPH") {
             let text = self.text()?;
             let require = self.require_match()?;
             return Ok(UpdateAction::Graph(text, require, self.no_auto()?));
         }
-        if self.eat_kw("BINARY") {
+        if self.eat_part("BINARY") {
             self.kw("STREAM")?;
             let source = self.text_arg()?;
             return Ok(UpdateAction::Binary(BinarySpec {
@@ -1453,7 +1470,7 @@ impl P<'_> {
             }));
         }
         if self.eat_kw("REMOVE") {
-            self.kw("BINARY")?;
+            self.part("BINARY")?;
             return Ok(UpdateAction::RemoveBinary);
         }
         self.fail("SET, UNSET, REPLACE DOC, NOTE, GRAPH, BINARY STREAM or REMOVE BINARY")
@@ -1500,7 +1517,7 @@ impl P<'_> {
             self.sym("=")?;
             return Ok(Cond::IdEq(self.text_arg()?));
         }
-        if self.eat_kw("NOTE") {
+        if self.eat_part("NOTE") {
             self.kw("NEAR")?;
             let text = self.text_arg()?;
             let mode = if !self.eat_kw("USING") || self.eat_kw("HYBRID") {
@@ -1529,7 +1546,7 @@ impl P<'_> {
                 top,
             });
         }
-        if self.eat_kw("GRAPH") {
+        if self.eat_part("GRAPH") {
             self.kw("MATCH")?;
             return self.graph_pattern();
         }

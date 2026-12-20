@@ -748,3 +748,102 @@ fn explain_is_accepted_before_and_after_in_database() {
     }
     assert!(parse("EXPLAIN IN DATABASE sales EXPLAIN FIND IN books").is_err());
 }
+
+/// Long form and the same statement written with the D/V/G/B aliases.
+const ALIAS_PAIRS: [(&str, &str); 8] = [
+    (
+        "INSERT INTO c DOC {\"a\": 1} NOTE 'n' GRAPH 'SET self:X' NO AUTO BINARY STREAM 'f' COMPRESSION fast",
+        "INSERT INTO c D {\"a\": 1} V 'n' G 'SET self:X' NO AUTO B STREAM 'f' COMPRESSION fast",
+    ),
+    (
+        "FIND IN c WHERE DOC.a > 1 AND NOTE NEAR 'x' AND GRAPH MATCH (self)-[:X]->(n) AND BINARY.size > 0 RETURN DOC, DOC.a, NOTE, NOTE.passages, GRAPH, BINARY, BINARY.size ORDER BY DOC.a DESC, BINARY.size",
+        "FIND IN c WHERE D.a > 1 AND V NEAR 'x' AND G MATCH (self)-[:X]->(n) AND B.size > 0 RETURN D, D.a, V, V.passages, G, B, B.size ORDER BY D.a DESC, B.size",
+    ),
+    (
+        "find in c where doc.a = 1 return doc, note",
+        "find in c where d.a = 1 return d, v",
+    ),
+    (
+        "GET FROM c ID 'x' RETURN DOC.a, GRAPH",
+        "GET FROM c ID 'x' RETURN D.a, G",
+    ),
+    (
+        "UPDATE c ID 'x' SET DOC.a = 2, UNSET DOC.b, NOTE 'n', GRAPH 'SET self:X', BINARY STREAM 'f', REMOVE BINARY",
+        "UPDATE c ID 'x' SET D.a = 2, UNSET d.b, V 'n', G 'SET self:X', B STREAM 'f', REMOVE B",
+    ),
+    (
+        "UPDATE c WHERE DOC.a = 1 REPLACE DOC {\"a\": 1}",
+        "UPDATE c WHERE D.a = 1 REPLACE D {\"a\": 1}",
+    ),
+    (
+        "DELETE FROM c WHERE DOC.a = 1 AND NOT BINARY.size > 0",
+        "DELETE FROM c WHERE D.a = 1 AND NOT B.size > 0",
+    ),
+    (
+        "FETCH BINARY FROM c ID 'x' RANGE 0..9",
+        "fetch b from c id 'x' range 0..9",
+    ),
+];
+
+// @id TEST-UNIT-4ql-alias-001 @fr FR-141 @type UNIT
+#[test]
+fn d_v_g_b_aliases_parse_to_the_same_tree_as_doc_note_graph_binary() {
+    // Why: a shorter word moves every later text, so byte offsets are left out of the comparison.
+    let shape = |s: &str| {
+        let t = format!("{:?}", p(s));
+        let mut out = String::new();
+        let mut rest = t.as_str();
+        while let Some(i) = rest.find("offset: ") {
+            out.push_str(&rest[..i + 8]);
+            rest = rest[i + 8..].trim_start_matches(|c: char| c.is_ascii_digit());
+        }
+        out + rest
+    };
+    for (long, short) in ALIAS_PAIRS {
+        assert_eq!(shape(short), shape(long), "{short}");
+    }
+    let prove = |s: &str| shape(&format!("PROVE FIND IN c WHERE {s} EXISTS RETURN {s}"));
+    assert_eq!(prove("D.a"), prove("DOC.a"));
+}
+
+// @id TEST-UNIT-4ql-alias-002 @fr FR-141 @type UNIT
+#[test]
+fn an_alias_path_is_the_document_path_and_never_a_field_named_d() {
+    // Before FR-141 `D.title` was the literal path `D.title`: a filter that matched nothing.
+    let Stmt::Find(f) = p("FIND IN c WHERE D.title = 'x'").kind else {
+        panic!("not a find");
+    };
+    assert_eq!(
+        f.filter,
+        Some(Cond::Cmp(path("title"), CmpOp::Eq, Arg::Lit(json!("x"))))
+    );
+    // A field named like an alias stays reachable through the long prefix.
+    let Stmt::Find(f) = p("FIND IN c WHERE DOC.d = 1 RETURN DOC.b").kind else {
+        panic!("not a find");
+    };
+    assert_eq!(f.ret, vec![Projection::Path(path("b"))]);
+}
+
+// @id TEST-UNIT-4ql-alias-003 @fr FR-141 @type UNIT
+#[test]
+fn collections_named_like_an_alias_and_command_names_keep_working() {
+    let Stmt::Insert { collection, .. } = p("INSERT INTO d D {} V 'n'").kind else {
+        panic!("not an insert");
+    };
+    assert_eq!(collection, "d");
+    let Stmt::Find(f) = p("FIND IN b, v RETURN B").kind else {
+        panic!("not a find");
+    };
+    assert_eq!(f.scope, Scope::List(vec!["b".into(), "v".into()]));
+    assert_eq!(f.ret, vec![Projection::Binary(None)]);
+    // Command names are not parts of a record: they take no alias.
+    for s in [
+        "G WRITE 'CREATE (n)'",
+        "CHECK G",
+        "REGENERATE G",
+        "SHOW G RULES",
+    ] {
+        assert!(parse(s).is_err(), "{s}");
+    }
+    assert!(parse("GRAPH WRITE 'CREATE (n)'").is_ok());
+}

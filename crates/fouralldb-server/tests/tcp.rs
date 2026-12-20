@@ -1015,3 +1015,35 @@ async fn a_client_without_post_quantum_groups_still_connects_with_x25519() {
     assert_eq!(negotiated_group(&r, &ck, cfg).await, "X25519");
     r.stop().await;
 }
+
+// @id TEST-INT-4ql-alias-tcp @fr FR-141 @type INTEGRATION
+#[tokio::test]
+async fn aliases_return_the_canonical_columns_over_tcp() {
+    let (r, _d) = server().await;
+    let mut c = Client::connect(&opts(&r)).await.unwrap();
+    let o = QueryOptions::default();
+    c.query("CREATE COLLECTION books", json!({}), &o)
+        .await
+        .unwrap();
+    c.query(
+        "INSERT INTO books D {\"title\": \"Dune\"} V 'a desert planet'",
+        json!({}),
+        &o,
+    )
+    .await
+    .unwrap();
+    let f = c
+        .query(
+            "FIND IN books WHERE D.title = 'Dune' RETURN D, D.title, V",
+            json!({}),
+            &o,
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.done["counts"]["matched"], json!(1), "{}", f.done);
+    let row = &f.rows[0];
+    assert_eq!(row["DOC"]["title"], json!("Dune"), "{row}");
+    assert_eq!(row["DOC.title"], json!("Dune"), "{row}");
+    assert_eq!(row["NOTE"], json!("a desert planet"), "{row}");
+    assert!(row.get("D").is_none(), "{row}");
+}

@@ -1047,3 +1047,38 @@ async fn aliases_return_the_canonical_columns_over_tcp() {
     assert_eq!(row["NOTE"], json!("a desert planet"), "{row}");
     assert!(row.get("D").is_none(), "{row}");
 }
+
+// @id TEST-INT-join-tcp @fr FR-133 @fr FR-134 @fr FR-142 @type INTEGRATION
+#[tokio::test]
+async fn a_join_runs_in_one_statement_over_tcp_with_params_and_warnings() {
+    let (r, _d) = server().await;
+    let mut c = Client::connect(&opts(&r)).await.unwrap();
+    let o = QueryOptions::default();
+    for q in [
+        "CREATE COLLECTION customers",
+        "CREATE COLLECTION orders",
+        r#"INSERT INTO customers D {"name": "Ana Souza", "city": "São Paulo"} V 'n'"#,
+        r#"INSERT INTO orders D {"no": 1, "customer": "ana  souza"} V 'n', D {"no": 2, "customer": "Zé"} V 'n'"#,
+    ] {
+        c.query(q, json!({}), &o).await.unwrap();
+    }
+    let f = c
+        .query(
+            "FIND IN orders AS o JOIN customers AS c ON o.DOC.customer = c.DOC.name \
+             WHERE c.DOC.city = $city RETURN o.DOC.no, c.DOC.name",
+            json!({"city": "São Paulo"}),
+            &o,
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.done["counts"]["matched"], json!(1), "{}", f.done);
+    assert_eq!(f.rows[0]["DOC.no"], json!(1));
+    assert_eq!(f.rows[0]["c"], json!([{"DOC.name": "Ana Souza"}]));
+    let warned = f.done["warnings"].to_string();
+    assert!(warned.contains("4QL-JOIN-NORMALIZED"), "{warned}");
+    let e = c
+        .query("FIND IN orders AS o JOIN customers AS d", json!({}), &o)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), Some("4QL-JOIN-ALIAS-RESERVED"), "{e}");
+}

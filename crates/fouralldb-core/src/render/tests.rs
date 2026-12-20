@@ -513,3 +513,27 @@ fn elapsed_time_uses_the_unit_that_fits_its_size_and_never_overflows_it() {
     }
     assert_eq!(format_duration(us(12_129_600), Lang::PtBr), "12,1 s");
 }
+
+// @id TEST-UNIT-render-join @fr FR-134 @fr FR-50 @type UNIT
+#[test]
+fn joined_records_of_one_projected_field_read_as_their_values() {
+    let mut o = outcome();
+    o.columns = vec!["DOC.no".into(), "c".into()];
+    o.rows = vec![
+        json!({"DOC.no": 1, "c": [{"DOC.name": "Ana"}, {"DOC.name": "Bruno"}]})
+            .as_object()
+            .unwrap()
+            .clone(),
+        json!({"DOC.no": 2, "c": [{"id": "x", "doc": {"a": 1}}]})
+            .as_object()
+            .unwrap()
+            .clone(),
+    ];
+    let txt = response_text(&o, Lang::EnUs);
+    assert!(txt.contains("Ana, Bruno"), "{txt}");
+    assert!(!txt.contains("DOC.name"), "{txt}");
+    assert!(
+        txt.contains("\"doc\""),
+        "a record with several fields stays JSON: {txt}"
+    );
+}

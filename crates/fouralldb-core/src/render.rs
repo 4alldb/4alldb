@@ -158,6 +158,18 @@ fn cell(v: &Value, lang: Lang) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         }
+        // Joined records of one projected field (FR-134): `RETURN c.DOC.name` reads as names.
+        Value::Array(a)
+            if !a.is_empty()
+                && a.iter()
+                    .all(|x| x.as_object().is_some_and(|m| m.len() == 1)) =>
+        {
+            a.iter()
+                .filter_map(|x| x.as_object()?.values().next())
+                .map(|x| cell(x, lang))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
         other => other.to_string(),
     }
 }

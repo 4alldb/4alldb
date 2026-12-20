@@ -100,6 +100,14 @@ pub(crate) fn upper(prefix: &[u8]) -> Vec<u8> {
 pub(crate) trait Kv {
     fn get(&self, t: Tbl, k: &[u8]) -> Result<Option<Vec<u8>>, DbError>;
     fn scan(&self, t: Tbl, prefix: &[u8]) -> Result<Pairs, DbError>;
+    /// Keys of a prefix scan, without copying the values.
+    fn scan_keys(&self, t: Tbl, prefix: &[u8]) -> Result<Vec<Vec<u8>>, DbError> {
+        self.scan_keys_limit(t, prefix, usize::MAX)
+    }
+    /// The first `limit` keys of a prefix scan: the rest of the range is never read (values
+    /// live in the same leaves, so reading every key reads the whole range from disk).
+    fn scan_keys_limit(&self, t: Tbl, prefix: &[u8], limit: usize)
+    -> Result<Vec<Vec<u8>>, DbError>;
     fn count(&self, t: Tbl) -> Result<u64, DbError>;
 }
 
@@ -115,6 +123,24 @@ impl Kv for redb::ReadTransaction {
         for item in tab.range(prefix..hi.as_slice()).map_err(storage)? {
             let (k, v) = item.map_err(storage)?;
             out.push((k.value().to_vec(), v.value().to_vec()));
+        }
+        Ok(out)
+    }
+    fn scan_keys_limit(
+        &self,
+        t: Tbl,
+        prefix: &[u8],
+        limit: usize,
+    ) -> Result<Vec<Vec<u8>>, DbError> {
+        let tab = self.open_table(t).map_err(storage)?;
+        let hi = upper(prefix);
+        let mut out = Vec::new();
+        for item in tab
+            .range(prefix..hi.as_slice())
+            .map_err(storage)?
+            .take(limit)
+        {
+            out.push(item.map_err(storage)?.0.value().to_vec());
         }
         Ok(out)
     }
@@ -135,6 +161,24 @@ impl Kv for redb::WriteTransaction {
         for item in tab.range(prefix..hi.as_slice()).map_err(storage)? {
             let (k, v) = item.map_err(storage)?;
             out.push((k.value().to_vec(), v.value().to_vec()));
+        }
+        Ok(out)
+    }
+    fn scan_keys_limit(
+        &self,
+        t: Tbl,
+        prefix: &[u8],
+        limit: usize,
+    ) -> Result<Vec<Vec<u8>>, DbError> {
+        let tab = self.open_table(t).map_err(storage)?;
+        let hi = upper(prefix);
+        let mut out = Vec::new();
+        for item in tab
+            .range(prefix..hi.as_slice())
+            .map_err(storage)?
+            .take(limit)
+        {
+            out.push(item.map_err(storage)?.0.value().to_vec());
         }
         Ok(out)
     }
@@ -198,11 +242,20 @@ pub(crate) fn create_all(db: &redb::Database) -> Result<(), DbError> {
         return Ok(());
     }
     drop(rt);
-    let tx = db.begin_write().map_err(storage)?;
+    let tx = begin_write(db)?;
     for t in ALL {
         tx.open_table(*t).map_err(storage)?;
     }
     tx.commit().map_err(storage)
+}
+
+/// Starts a write transaction with quick-repair: the allocator state is saved with each
+/// commit, so reopening after a crash (or a killed server) takes milliseconds instead of a
+/// walk over the whole file (a 4 GB database took 6 to 11 minutes on a hard disk).
+pub(crate) fn begin_write(db: &redb::Database) -> Result<redb::WriteTransaction, DbError> {
+    let mut tx = db.begin_write().map_err(storage)?;
+    tx.set_quick_repair(true);
+    Ok(tx)
 }
 
 pub(crate) fn read(db: &redb::Database) -> Result<redb::ReadTransaction, DbError> {

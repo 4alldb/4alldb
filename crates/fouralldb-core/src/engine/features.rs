@@ -36,7 +36,7 @@ pub(super) fn check(db: &redb::Database, cfg: &EngineConfig) -> Result<(), DbErr
         marked || found
     };
     let uses_now = matches!(cfg.binaries, BinaryBackend::External(_));
-    let tx = db.begin_write().map_err(kv::storage)?;
+    let tx = kv::begin_write(db)?;
     kv::put(&tx, META, SCANNED_KEY, &[1])?;
     if used || uses_now {
         kv::put(&tx, META, EXTERNAL_KEY, &[1])?;

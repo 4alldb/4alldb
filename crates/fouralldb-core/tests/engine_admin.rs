@@ -448,9 +448,10 @@ fn the_vector_index_switches_to_hnsw_is_saved_and_is_rebuilt_when_stale() {
         first.rows
     );
     assert_eq!(db.engine.index_status("books").as_deref(), Some("hnsw"));
-    assert_eq!(db.engine.save_indexes().unwrap(), 1);
+    // Saved as soon as it was built; an unchanged graph is not written again.
     let path = db.dir.path().join("index").join("books.hnsw");
     assert!(path.exists());
+    assert_eq!(db.engine.save_indexes().unwrap(), 0);
     let mut db = TestDb {
         engine: {
             drop(db.engine);

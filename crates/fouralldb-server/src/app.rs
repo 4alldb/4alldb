@@ -415,7 +415,7 @@ pub fn run(edition: &dyn Edition) -> ExitCode {
         Ok(rt) => rt,
         Err(e) => return fail(lang, "SRV-CONFIG", &[("detail".into(), e.to_string())]),
     };
-    rt.block_on(async move {
+    let code = rt.block_on(async move {
         let running = match service::start_edition(cfg, password.map(|p| (user, p)), edition).await
         {
             Ok(r) => r,
@@ -425,7 +425,11 @@ pub fn run(edition: &dyn Edition) -> ExitCode {
         tracing::info!(target: "4alldbd", "{}", t(lang, "log.stopping", &[]));
         running.stop().await;
         ExitCode::SUCCESS
-    })
+    });
+    // Dropping the runtime would wait for every blocking thread, without limit: one stuck in
+    // long work kept the process alive until the service manager killed it.
+    rt.shutdown_timeout(std::time::Duration::from_secs(5));
+    code
 }
 
 async fn wait_for_signal() {

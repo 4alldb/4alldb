@@ -10,11 +10,11 @@ mod discover_graph;
 mod duplicates;
 mod evidence;
 mod ext;
-pub(crate) mod kg;
 mod features;
 mod group_commit;
 mod guard;
 mod host;
+pub(crate) mod kg;
 mod layered;
 pub use admin::{
     HELP_TOPICS, HelpTopic, Overwrite, RestoreReport, compact_database, help_key, restore,
@@ -33,8 +33,8 @@ pub(crate) mod kv;
 pub mod segmented;
 mod storage;
 pub use storage::{
-    ConvertReport, StorageLayout, StorageProbe, StorageTolerance, convert_layout, probe_json,
-    probe_storage, store_bytes,
+    ConvertReport, StorageLayout, StorageProbe, StorageTolerance, convert_layout, layout_of_dir,
+    probe_json, probe_storage, store_bytes,
 };
 mod lexical;
 mod records;
@@ -351,7 +351,7 @@ pub const FORMAT_VERSION: u32 = 3;
 
 /// The database engine.
 pub struct Engine {
-    db: redb::Database,
+    db: std::sync::Arc<redb::Database>,
     blobs: crate::blob::BlobStore,
     model: crate::embed::EmbeddingModel,
     vectors: vector::VectorIndex,
@@ -368,6 +368,9 @@ pub struct Engine {
     slow_log: std::sync::Mutex<std::collections::VecDeque<(String, u64, String)>>,
     storage_layout: StorageLayout,
     storage_probe: std::sync::OnceLock<StorageProbe>,
+    /// Set when the server shuts down: every running statement and index load stops at its next
+    /// check, so the database can be closed cleanly instead of killed mid-work.
+    stopping: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -375,6 +378,18 @@ impl std::fmt::Debug for Engine {
         f.debug_struct("Engine")
             .field("dir", &self.dir)
             .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Engine {
+    /// A background index load must not outlive its engine: it is stopped and waited for, so
+    /// the last handle of the file goes with the engine and redb closes it cleanly. A process
+    /// that exits with the file still open leaves it to be repaired, and offline tools (storage
+    /// convert) refuse it.
+    fn drop(&mut self) {
+        self.stop_work();
+        self.vectors.join_loaders();
+        tracing::info!(target: "4alldbd", database = %self.cfg.database, "database closed");
     }
 }
 
@@ -390,7 +405,7 @@ impl Engine {
     pub(crate) fn barrier(&self) -> Result<(), DbError> {
         self.sync.barrier(
             || {
-                let mut tx = self.db.begin_write().map_err(kv::storage)?;
+                let mut tx = kv::begin_write(&self.db)?;
                 tx.set_durability(redb::Durability::Immediate)
                     .map_err(kv::storage)?;
                 Ok(tx)
@@ -475,12 +490,17 @@ impl Engine {
             blobs = blobs.with_external(ext);
         }
         let model = crate::embed::EmbeddingModel::builtin();
+        let db = std::sync::Arc::new(db);
+        let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let vectors = vector::VectorIndex::new(
             model.name(),
             model.version(),
             cfg.hnsw_threshold,
             dir.join("index"),
+            std::sync::Arc::clone(&db),
+            std::sync::Arc::clone(&stopping),
         );
+        vectors.preload_saved();
         let evidence = evidence::open_state(dir, cfg.evidence, cfg.evidence_checkpoint_every)?;
         Ok(Engine {
             db,
@@ -495,6 +515,7 @@ impl Engine {
             flushes: std::sync::atomic::AtomicU64::new(0),
             dir: dir.to_owned(),
             started: std::time::Instant::now(),
+            stopping,
             queries: std::sync::atomic::AtomicU64::new(0),
             slow_queries: std::sync::atomic::AtomicU64::new(0),
             slow_log: std::sync::Mutex::new(std::collections::VecDeque::new()),
@@ -615,6 +636,20 @@ impl Engine {
         Ok(out)
     }
 
+    /// `SRV-CANCELLED` once the server is shutting down (long background passes check it).
+    pub(crate) fn check_stopping(&self) -> Result<(), DbError> {
+        if self.stopping.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(DbError::new("SRV-CANCELLED", &[]));
+        }
+        Ok(())
+    }
+
+    /// Asks every running statement and background index load to stop (server shutdown).
+    pub fn stop_work(&self) {
+        self.stopping
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Saves the HNSW graphs (periodically and on shutdown, OR-07); returns how many were saved.
     pub fn save_indexes(&self) -> Result<usize, DbError> {
         self.vectors.save()
@@ -704,13 +739,7 @@ impl Engine {
                     .map(|a| ctx.bind_u64(a))
                     .transpose()?
                     .map(|n| n as usize);
-                kg::validate::check_graph(
-                    ctx,
-                    lang,
-                    collection.as_deref(),
-                    kind.as_deref(),
-                    top,
-                )
+                kg::validate::check_graph(ctx, lang, collection.as_deref(), kind.as_deref(), top)
             }
             Stmt::Discover {
                 collection,
@@ -820,11 +849,15 @@ impl Ctx<'_> {
         }
     }
 
-    /// True when cancellation was requested (FR-70).
+    /// True when cancellation was requested (FR-70) or the server is shutting down.
     pub fn cancelled(&self) -> bool {
         self.cancel
             .as_ref()
             .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+            || self
+                .engine
+                .stopping
+                .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn bind(&self, a: &crate::fql::Arg) -> Result<Value, DbError> {

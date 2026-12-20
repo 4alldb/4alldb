@@ -443,7 +443,17 @@ fn topics(
             continue;
         };
         texts[i] = p.text.clone();
-        for (rid, cos) in vi.search(coll, kv, NearMode::Vector, "", &p.vector, KNN, 0.5, None)? {
+        for (rid, cos) in vi.search(
+            coll,
+            kv,
+            NearMode::Vector,
+            "",
+            &p.vector,
+            KNN,
+            0.5,
+            None,
+            &|| false,
+        )? {
             if rid == id {
                 continue;
             }
@@ -570,6 +580,8 @@ fn affinity(kv: &dyn Kv, coll: &str, ids: &[Uuid], vi: &VectorIndex, t: &Ties) -
             KNN,
             AFFINITY_MIN,
             None,
+            // DISCOVER waits for the shared load; that load itself stops on shutdown.
+            &|| false,
         );
         let Ok(near) = near else {
             continue;

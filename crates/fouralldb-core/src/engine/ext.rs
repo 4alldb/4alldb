@@ -140,7 +140,7 @@ impl Engine {
         f: impl FnOnce(&ExtTx) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
         let _g = self.write_guard();
-        let tx = self.db.begin_write().map_err(kv::storage)?;
+        let tx = kv::begin_write(&self.db)?;
         let out = f(&ExtTx(&tx))?;
         tx.commit().map_err(kv::storage)?;
         Ok(out)
@@ -176,7 +176,7 @@ impl Engine {
     ) -> Result<(u64, u64), DbError> {
         let (mut n, mut bytes) = (0, 0);
         let g = self.write_guard();
-        let tx = self.db.begin_write().map_err(kv::storage)?;
+        let tx = kv::begin_write(&self.db)?;
         for (h, old, new) in moves {
             if let Some((cur, refs)) = tx.get(CHUNKS, h)?.and_then(|v| decode_chunk(&v))
                 && cur == *old

@@ -7,7 +7,7 @@
 
 use super::graph::{self, KvGraph};
 use super::kv::{self, DV_RULES, Kv, META};
-use super::records::{collection, label_of, load_doc, record_ids};
+use super::records::{collection, label_of, load_doc, record_ids, record_ids_limit};
 use super::{Ctx, DbError, Engine, Outcome};
 use crate::cypher::{Dir, GraphSource, Uuid};
 use crate::i18n::{Lang, t};
@@ -664,26 +664,22 @@ fn report(
             "community" | "hotspot" | "link" | "bridge" | "topic" | "affinity"
         )
     }) {
-        let mut ids = record_ids(kv, coll)?;
-        ids.truncate(MAX_SCAN);
+        let ids = record_ids_limit(kv, coll, MAX_SCAN)?;
         let vi = e.map(|x| x.vector_index());
         r.insights
             .extend(super::discover_graph::insights(kv, coll, &ids, vi)?);
     }
     if kind.is_none_or(|k| k == "duplicate") {
-        let mut ids = record_ids(kv, coll)?;
-        ids.truncate(MAX_SCAN);
+        let ids = record_ids_limit(kv, coll, MAX_SCAN)?;
         r.insights.extend(super::duplicates::insights(kv, &ids)?);
     }
     if kind.is_none_or(|k| k == "duplicate_text") {
-        let mut ids = record_ids(kv, coll)?;
-        ids.truncate(MAX_SCAN);
+        let ids = record_ids_limit(kv, coll, MAX_SCAN)?;
         r.insights
             .extend(super::duplicates::text_insights(kv, coll, &ids)?);
     }
     if kind.is_none_or(|k| k == "duplicate_page") {
-        let mut ids = record_ids(kv, coll)?;
-        ids.truncate(MAX_SCAN);
+        let ids = record_ids_limit(kv, coll, MAX_SCAN)?;
         r.insights
             .extend(super::duplicates::page_insights(kv, coll, &ids)?);
     }
@@ -760,7 +756,7 @@ pub(crate) fn discover(
         }
         {
             let _g = ctx.engine.write_guard();
-            let tx = ctx.engine.db.begin_write().map_err(kv::storage)?;
+            let tx = kv::begin_write(&ctx.engine.db)?;
             store(&tx, name, &r, ctx.engine)?;
             ctx.engine.commit_deferred(tx)?;
         }

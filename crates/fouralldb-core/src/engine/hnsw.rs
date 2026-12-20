@@ -258,6 +258,19 @@ impl Hnsw {
     /// node also considering the batch members linked before it. The result does not depend on
     /// `threads` (F3.4).
     pub fn build(dims: usize, p: HnswParams, vectors: &[&[f32]], threads: usize) -> Hnsw {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        Self::build_until(dims, p, vectors, threads, &never).unwrap_or_else(|| Hnsw::new(dims, p))
+    }
+
+    /// [`Hnsw::build`] that gives up (`None`) between batches once `stop` is set: a build of
+    /// several minutes must not keep a shutting-down server alive.
+    pub fn build_until(
+        dims: usize,
+        p: HnswParams,
+        vectors: &[&[f32]],
+        threads: usize,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Option<Hnsw> {
         /// Nodes inserted one by one before batches start (the graph must exist to be searched).
         const SEED: usize = 2000;
         const MAX_BATCH: usize = 256;
@@ -269,6 +282,9 @@ impl Hnsw {
         let threads = threads.max(1);
         let mut at = seed;
         while at < vectors.len() {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return None;
+            }
             // Batches stay small against the graph so frozen-graph searches lose little.
             let size = (h.len() / 16).clamp(32, MAX_BATCH).min(vectors.len() - at);
             let batch = &vectors[at..at + size];
@@ -311,7 +327,7 @@ impl Hnsw {
             }
             at += size;
         }
-        h
+        Some(h)
     }
 
     /// Marks a node deleted.

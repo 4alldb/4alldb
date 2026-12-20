@@ -429,7 +429,7 @@ fn id_of(ctx: &Ctx<'_>, a: &Arg) -> Result<Uuid, DbError> {
 fn prove(ctx: &Ctx<'_>, coll: &str, ids: &[Uuid], payload: bool) -> Result<Value, DbError> {
     let st = state(ctx)?;
     let _g = ctx.engine.write_guard();
-    let tx = ctx.engine.db.begin_write().map_err(kv::storage)?;
+    let tx = kv::begin_write(&ctx.engine.db)?;
     collection(&tx, coll)?;
     let (cp, fresh) = snapshot(&tx, ctx, st)?;
     let nodes = KvNodes(&tx);
@@ -548,7 +548,7 @@ pub(crate) fn prove_absence(ctx: &Ctx<'_>, coll: &str, id: &Arg) -> Result<Outco
     let id = id_of(ctx, id)?;
     let st = state(ctx)?;
     let _g = ctx.engine.write_guard();
-    let tx = ctx.engine.db.begin_write().map_err(kv::storage)?;
+    let tx = kv::begin_write(&ctx.engine.db)?;
     collection(&tx, coll)?;
     let key = cur_key(coll, id);
     let Some(t) = kv::json_get::<Value>(&tx, EV_TOMBSTONES, &key)? else {
@@ -600,7 +600,7 @@ pub(crate) fn prove_insight(ctx: &Ctx<'_>, coll: &str, id: &Arg) -> Result<Outco
         .ok_or_else(|| DbError::new("DRV-RULE-NOT-FOUND", &[("id", wanted.clone())]))?;
     let h = hex(&insight_hash(&insight));
     let _g = ctx.engine.write_guard();
-    let tx = ctx.engine.db.begin_write().map_err(kv::storage)?;
+    let tx = kv::begin_write(&ctx.engine.db)?;
     let seq = append_leaf(&tx, &insight_payload(coll, &wanted, version, &h))?;
     let (cp, _) = snapshot(&tx, ctx, st)?;
     let path = inclusion_path(&KvNodes(&tx), seq, cp.tree_size)
@@ -673,7 +673,7 @@ fn status(ctx: &Ctx<'_>) -> Result<Outcome, DbError> {
 fn checkpoint(ctx: &Ctx<'_>) -> Result<Outcome, DbError> {
     let st = state(ctx)?;
     let _g = ctx.engine.write_guard();
-    let tx = ctx.engine.db.begin_write().map_err(kv::storage)?;
+    let tx = kv::begin_write(&ctx.engine.db)?;
     let (cp, fresh) = snapshot(&tx, ctx, st)?;
     finish(ctx, tx, fresh)?;
     let mut out = Outcome::new(ctx.verbosity).count("tree_size", cp.tree_size);

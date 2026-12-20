@@ -46,10 +46,19 @@ pub(crate) fn load_doc(
 }
 
 pub(crate) fn record_ids(kv: &dyn Kv, coll: &str) -> Result<Vec<Uuid>, DbError> {
+    record_ids_limit(kv, coll, usize::MAX)
+}
+
+/// The first `limit` record IDs of a collection, in key order, reading no further.
+pub(crate) fn record_ids_limit(
+    kv: &dyn Kv,
+    coll: &str,
+    limit: usize,
+) -> Result<Vec<Uuid>, DbError> {
     Ok(kv
-        .scan(RECORDS, &key(&[coll.as_bytes()]))?
+        .scan_keys_limit(RECORDS, &key(&[coll.as_bytes()]), limit)?
         .iter()
-        .filter_map(|(k, _)| {
+        .filter_map(|k| {
             split(k)
                 .get(1)
                 .and_then(|b| <[u8; 16]>::try_from(*b).ok())
@@ -677,7 +686,7 @@ fn write_lock<'a>(ctx: &'a Ctx<'_>) -> std::sync::MutexGuard<'a, ()> {
 }
 
 fn begin(ctx: &Ctx<'_>) -> Result<redb::WriteTransaction, DbError> {
-    ctx.engine.db.begin_write().map_err(kv::storage)
+    kv::begin_write(&ctx.engine.db)
 }
 
 fn coll_level(c: &Map<String, Value>, default: Level) -> Level {
@@ -1030,10 +1039,17 @@ fn compile(
             } else {
                 Some(satisfying(ctx, kv, coll, outer, plan)?)
             };
-            let hits =
-                ctx.engine
-                    .vectors
-                    .search(coll, kv, *mode, &q, &qv, k, min, allow.as_ref())?;
+            let hits = ctx.engine.vectors.search(
+                coll,
+                kv,
+                *mode,
+                &q,
+                &qv,
+                k,
+                min,
+                allow.as_ref(),
+                &|| ctx.cancelled(),
+            )?;
             let method = ctx
                 .engine
                 .index_status(coll)
@@ -1124,9 +1140,15 @@ fn access_path(
             && let Some(name) = index_on(kv, coll, path)?
             && let Some(enc) = kv::sortable(v)
         {
-            let prefix = key(&[coll.as_bytes(), name.as_bytes()]);
+            // Equality reads only the entries of that value (the key holds the whole value
+            // segment). A range still walks the index: the length prefix of each segment does
+            // not keep values in order.
+            let prefix = match op {
+                CmpOp::Eq => key(&[coll.as_bytes(), name.as_bytes(), &enc]),
+                _ => key(&[coll.as_bytes(), name.as_bytes()]),
+            };
             let mut ids = Vec::new();
-            for (k, _) in kv.scan(IX_ENTRIES, &prefix)? {
+            for k in kv.scan_keys(IX_ENTRIES, &prefix)? {
                 let parts = split(&k);
                 let (Some(val), Some(idb)) = (parts.get(2), parts.get(3)) else {
                     continue;
@@ -1280,7 +1302,10 @@ fn build_query(
         None => None,
     };
     if candidates.is_none() {
-        let rows = record_ids(kv, coll)?.len();
+        let rows = collection(kv, coll)?
+            .get("records")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         plan.push(json!({"step": "collection_scan", "collection": coll, "est_rows": rows, "est_cost": rows}));
     }
     if cond.is_some() {

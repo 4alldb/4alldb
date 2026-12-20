@@ -52,7 +52,7 @@ impl Engine {
         mut write: impl FnMut(&redb::WriteTransaction, T) -> Result<Value, DbError>,
     ) -> Result<(), DbError> {
         let guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
-        let tx = self.db.begin_write().map_err(kv::storage)?;
+        let tx = kv::begin_write(&self.db)?;
         for (key, item) in items {
             if tx.get(META, key.as_bytes())?.is_some() {
                 continue;

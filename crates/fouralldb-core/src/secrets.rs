@@ -192,9 +192,11 @@ fn has_format(v: &str) -> bool {
     }
     // `name=value` (connection strings, query strings) whose name is a credential.
     for (i, _) in v.match_indices('=') {
+        // Past the whole separator: it may take more than one byte (`—`, `“`, an emoji).
         let start = v[..i]
-            .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == ' '))
-            .map_or(0, |s| s + 1);
+            .char_indices()
+            .rfind(|&(_, c)| !(c.is_alphanumeric() || c == '_' || c == '-' || c == ' '))
+            .map_or(0, |(s, c)| s + c.len_utf8());
         let given = b
             .get(i + 1)
             .is_some_and(|c| !c.is_ascii_whitespace() && *c != b';' && *c != b'&');
@@ -456,5 +458,23 @@ mod tests {
             Some(Signal::Format)
         );
         assert_eq!(check("titulo", "Duna"), None);
+    }
+
+    // @id TEST-UNIT-sec-utf8 @fr FR-106 @type UNIT
+    #[test]
+    fn a_multibyte_separator_before_an_equals_sign_never_splits_a_character() {
+        // Panicked with "byte index is not a char boundary" before 0.6.1.
+        for v in [
+            "bārā' — create=x",
+            "x\u{10a38}y=1",
+            "“senha”=abc123",
+            "a—b=c",
+        ] {
+            let _ = has_format(v);
+        }
+        assert!(
+            has_format("nota — senha=abc123"),
+            "the name after the dash is still checked"
+        );
     }
 }

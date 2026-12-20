@@ -37,7 +37,7 @@ fn lock<'a>(ctx: &'a Ctx<'_>) -> std::sync::MutexGuard<'a, ()> {
 }
 
 fn begin(ctx: &Ctx<'_>) -> Result<redb::WriteTransaction, DbError> {
-    ctx.engine.db.begin_write().map_err(kv::storage)
+    kv::begin_write(&ctx.engine.db)
 }
 
 pub(crate) fn rows(out: &mut Outcome, cols: &[&str], data: Vec<Value>) {
@@ -151,7 +151,8 @@ pub(crate) fn run(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
             for (k, val) in kv.scan(COLLECTIONS, &[])? {
                 let name = String::from_utf8_lossy(&k).into_owned();
                 let meta: Value = serde_json::from_slice(&val).map_err(kv::storage)?;
-                data.push(json!({"name": name, "records": record_ids(&kv, &name)?.len(), "compression": meta["compression"]}));
+                // FR-74: the counter kept by every insert and delete, not an O(N) scan of the records.
+                data.push(json!({"name": name, "records": meta["records"].as_u64().unwrap_or(0), "compression": meta["compression"]}));
             }
             let n = data.len() as u64;
             let mut out = Outcome::new(v)
@@ -1105,7 +1106,7 @@ pub(crate) fn create_user(
     check_password(pw)?;
     let hash = hash_secret(pw)?;
     let _g = e.write_lock.lock().unwrap_or_else(|p| p.into_inner());
-    let tx = e.db.begin_write().map_err(kv::storage)?;
+    let tx = kv::begin_write(&e.db)?;
     if tx.get(USERS, name.as_bytes())?.is_some() {
         return Err(DbError::new(
             "AUTH-USER-EXISTS",
@@ -1336,7 +1337,7 @@ fn backup(ctx: &Ctx<'_>, target: &str) -> Result<Outcome, DbError> {
     match &layout {
         super::StorageLayout::File => {
             let copy = redb::Database::create(dest.join("db.redb")).map_err(kv::storage)?;
-            let tx = copy.begin_write().map_err(kv::storage)?;
+            let tx = kv::begin_write(&copy)?;
             for t in kv::ALL {
                 for (k, v) in snap.scan(*t, &[])? {
                     kv::put(&tx, *t, &k, &v)?;
@@ -1352,7 +1353,7 @@ fn backup(ctx: &Ctx<'_>, target: &str) -> Result<Outcome, DbError> {
             let copy = redb::Builder::new()
                 .create_with_backend(backend.clone())
                 .map_err(kv::storage)?;
-            let tx = copy.begin_write().map_err(kv::storage)?;
+            let tx = kv::begin_write(&copy)?;
             for t in kv::ALL {
                 for (k, v) in snap.scan(*t, &[])? {
                     kv::put(&tx, *t, &k, &v)?;

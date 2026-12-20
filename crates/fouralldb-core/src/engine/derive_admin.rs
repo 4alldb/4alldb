@@ -110,7 +110,7 @@ fn enabled(ctx: &Ctx<'_>) -> Result<(), DbError> {
 }
 
 fn begin(ctx: &Ctx<'_>) -> Result<redb::WriteTransaction, DbError> {
-    ctx.engine.db.begin_write().map_err(kv::storage)
+    kv::begin_write(&ctx.engine.db)
 }
 
 /// A one-line answer: how many, under `counter`.

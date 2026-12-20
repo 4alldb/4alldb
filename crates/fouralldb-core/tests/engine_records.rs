@@ -1719,3 +1719,42 @@ fn record_output_keeps_the_id_property_of_a_user_node() {
     assert!(graph.contains("\"_id\":\"auth-17\""), "{graph}");
     assert!(!graph.contains(&id), "{graph}");
 }
+
+// @id TEST-INT-ix-eq-prefix @fr FR-74 @type INTEGRATION
+#[test]
+fn an_equality_lookup_reads_only_its_value_and_never_a_longer_one() {
+    let mut db = TestDb::new();
+    db.run("CREATE COLLECTION w");
+    db.run("CREATE INDEX ON w (v)");
+    for v in [
+        "Gênesis 1:1",
+        "Gênesis 1:10",
+        "Gênesis 1:1",
+        "Gênesis 1",
+        "Êxodo 1:1",
+    ] {
+        db.run(&format!("INSERT INTO w DOC {{\"v\": \"{v}\"}} NOTE 'n'"));
+    }
+    db.run("INSERT INTO w DOC {\"v\": 11} NOTE 'n', DOC {\"v\": 1} NOTE 'n', DOC {\"v\": [\"Gênesis 1:1\", \"x\"]} NOTE 'n'");
+    let mut count = |q: &str| db.run(q).rows.len();
+    assert_eq!(
+        count("FIND IN w WHERE DOC.v = 'Gênesis 1:1'"),
+        3,
+        "two strings and one array element"
+    );
+    assert_eq!(count("FIND IN w WHERE DOC.v = 'Gênesis 1'"), 1);
+    assert_eq!(
+        count("FIND IN w WHERE DOC.v = 1"),
+        1,
+        "a number is not the string '1'"
+    );
+    // 'Gênesis 1:10', 'Êxodo 1:1' and the array element 'x'.
+    assert_eq!(
+        count("FIND IN w WHERE DOC.v > 'Gênesis 1:1'"),
+        3,
+        "a range still walks the index"
+    );
+    let plan = db.run("EXPLAIN FIND IN w WHERE DOC.v = 'Gênesis 1:1'");
+    assert_eq!(plan.rows[0]["step"], json!("index_lookup"));
+    assert_eq!(plan.rows[0]["est_rows"], json!(3));
+}

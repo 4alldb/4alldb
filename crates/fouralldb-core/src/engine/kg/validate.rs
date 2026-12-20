@@ -127,8 +127,7 @@ pub(crate) fn audit_collection(
     kv: &dyn Kv,
     coll: &str,
 ) -> Result<(u64, Metrics, Vec<Violation>, u64), DbError> {
-    let mut ids = records::record_ids(kv, coll)?;
-    ids.truncate(MAX_SCAN);
+    let ids = records::record_ids_limit(kv, coll, MAX_SCAN)?;
     let scanned = ids.len() as u64;
     let g = KvGraph { kv };
     let mut anchors: BTreeSet<u64> = BTreeSet::new();
@@ -208,20 +207,11 @@ fn collection_names(kv: &dyn Kv, only: Option<&str>) -> Result<Vec<String>, DbEr
     }
 }
 
-fn metric_row(
-    coll: &str,
-    name: &str,
-    score: f64,
-    as_of: u64,
-    lang: Lang,
-) -> Value {
+fn metric_row(coll: &str, name: &str, score: f64, as_of: u64, lang: Lang) -> Value {
     let explanation = t(
         lang,
         "insight.kg.metric",
-        &[
-            ("name", name.to_owned()),
-            ("value", format!("{score}")),
-        ],
+        &[("name", name.to_owned()), ("value", format!("{score}"))],
     );
     json!({
         "id": check_id(coll, "metric", name, ""),
@@ -264,14 +254,7 @@ fn violation_row(coll: &str, v: &Violation, as_of: u64, lang: Lang) -> Value {
     })
 }
 
-fn review_row(
-    coll: &str,
-    a: &str,
-    b: &str,
-    score: f64,
-    as_of: u64,
-    lang: Lang,
-) -> Value {
+fn review_row(coll: &str, a: &str, b: &str, score: f64, as_of: u64, lang: Lang) -> Value {
     let subject = format!("{a} ~ {b}");
     let explanation = t(
         lang,
@@ -413,7 +396,15 @@ pub(crate) fn show_ontology(ctx: &Ctx<'_>, coll: Option<&str>) -> Result<Outcome
     let mut out = Outcome::new(ctx.verbosity);
     crate::engine::admin::rows(
         &mut out,
-        &["kind", "name", "from", "to", "cardinality", "flags", "version"],
+        &[
+            "kind",
+            "name",
+            "from",
+            "to",
+            "cardinality",
+            "flags",
+            "version",
+        ],
         rows,
     );
     Ok(out
@@ -424,7 +415,7 @@ pub(crate) fn show_ontology(ctx: &Ctx<'_>, coll: Option<&str>) -> Result<Outcome
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::kg::ontology::{validate_graph, VEdge, VGraph, VNode};
+    use crate::engine::kg::ontology::{VEdge, VGraph, VNode, validate_graph};
     use serde_json::json as j;
 
     fn node(id: &str, label: &str, props: Value) -> VNode {
@@ -436,7 +427,11 @@ mod tests {
     }
 
     fn concept(id: &str, key: &str) -> VNode {
-        node(id, "Concept", j!({"key": key, "surface": key, "kind": "term"}))
+        node(
+            id,
+            "Concept",
+            j!({"key": key, "surface": key, "kind": "term"}),
+        )
     }
 
     fn edge(from: &str, rel: &str, to: &str, props: Value) -> VEdge {
@@ -469,7 +464,13 @@ mod tests {
             ],
         };
         let got: BTreeSet<&str> = validate_graph(&g).into_iter().map(|v| v.code).collect();
-        for code in ["KG-RANGE", "KG-CARD", "KG-FUNCTIONAL", "KG-ACYCLIC", "KG-DATATYPE"] {
+        for code in [
+            "KG-RANGE",
+            "KG-CARD",
+            "KG-FUNCTIONAL",
+            "KG-ACYCLIC",
+            "KG-DATATYPE",
+        ] {
             assert!(got.contains(code), "{code} missing in {got:?}");
         }
     }

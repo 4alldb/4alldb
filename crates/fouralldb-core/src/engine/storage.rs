@@ -440,16 +440,52 @@ fn count_records_ro(db: &impl redb::ReadableDatabase) -> Result<u64, DbError> {
     table.len().map_err(|e| convert_err(format!("{e}")))
 }
 
+/// A read-only open needs the allocator state saved by the last commit; a store whose last
+/// commit did not save it (a repair, or any commit before quick-repair) is refused with
+/// `RepairAborted` even after a clean shutdown. One empty quick-repair commit on a read-write
+/// open (which repairs first if needed) records it; the store is stopped, so nothing else writes.
+fn record_allocator_state(db: &redb::Database) -> Result<(), DbError> {
+    let mut tx = db
+        .begin_write()
+        .map_err(|e| convert_err(format!("count: {e}")))?;
+    tx.set_quick_repair(true);
+    tx.commit().map_err(|e| convert_err(format!("count: {e}")))
+}
+
 fn count_records_file(path: &Path) -> Result<u64, DbError> {
-    let db = redb::ReadOnlyDatabase::open(path).map_err(|e| convert_err(format!("count: {e}")))?;
+    let open = || redb::ReadOnlyDatabase::open(path);
+    let db = match open() {
+        Err(redb::DatabaseError::RepairAborted) => {
+            let rw = redb::Database::open(path).map_err(|e| convert_err(format!("count: {e}")))?;
+            record_allocator_state(&rw)?;
+            drop(rw);
+            open()
+        }
+        other => other,
+    }
+    .map_err(|e| convert_err(format!("count: {e}")))?;
     count_records_ro(&db)
 }
 
 fn count_records_segmented(dir: &Path, segment_mib: u64) -> Result<u64, DbError> {
-    let backend = SegmentedBackend::open(dir, segment_mib).map_err(|e| convert_err(e.detail))?;
-    let db = redb::Builder::new()
-        .open_read_only_with_backend(backend.clone())
-        .map_err(|e| convert_err(format!("count: {e}")))?;
+    let open = || -> Result<(SegmentedBackend, Result<redb::ReadOnlyDatabase, redb::DatabaseError>), DbError> {
+        let backend = SegmentedBackend::open(dir, segment_mib).map_err(|e| convert_err(e.detail))?;
+        let db = redb::Builder::new().open_read_only_with_backend(backend.clone());
+        Ok((backend, db))
+    };
+    let (mut backend, mut db) = open()?;
+    if matches!(db, Err(redb::DatabaseError::RepairAborted)) {
+        let _ = backend.close();
+        let b = SegmentedBackend::open(dir, segment_mib).map_err(|e| convert_err(e.detail))?;
+        let rw = redb::Builder::new()
+            .create_with_backend(b.clone())
+            .map_err(|e| convert_err(format!("count: {e}")))?;
+        record_allocator_state(&rw)?;
+        drop(rw);
+        let _ = b.close();
+        (backend, db) = open()?;
+    }
+    let db = db.map_err(|e| convert_err(format!("count: {e}")))?;
     let n = count_records_ro(&db);
     drop(db);
     let _ = backend.close();
@@ -701,5 +737,28 @@ mod tests {
             classify_probe(0.0, 25.0),
             (StorageTolerance::Remote, Some("storage.remote"))
         );
+    }
+
+    // @id TEST-UNIT-storage-convert-noqr @fr FR-127 @type UNIT
+    #[test]
+    fn a_store_last_committed_without_quick_repair_converts_and_back() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let db = redb::Database::create(dir.path().join("db.redb")).unwrap();
+            let tx = db.begin_write().unwrap(); // quick-repair off: no allocator state saved
+            {
+                let mut t = tx.open_table(super::super::kv::RECORDS).unwrap();
+                for i in 0u8..7 {
+                    t.insert([i].as_slice(), b"{}".as_slice()).unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+        std::fs::write(dir.path().join("STORAGE"), "file\n").unwrap();
+        let seg = StorageLayout::Segmented { segment_mib: 1 };
+        let r = convert_layout(dir.path(), &seg).unwrap();
+        assert_eq!(r.records, 7);
+        let back = convert_layout(dir.path(), &StorageLayout::File).unwrap();
+        assert_eq!(back.records, 7);
     }
 }

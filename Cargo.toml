@@ -4,7 +4,7 @@ exclude = ["fuzz"]
 members = ["crates/fouralldb-core", "crates/fouralldb-proto", "crates/fouralldb-evidence", "crates/fouralldb-client", "crates/fouralldb-server", "crates/fouralldb-cli"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 license = "AGPL-3.0-only"
 rust-version = "1.100"
@@ -74,6 +74,8 @@ strip = true
 # Full debug info made every test binary ~300 MB; line tables keep backtraces readable.
 [profile.dev]
 debug = "line-tables-only"
+# Incremental deixava dezenas de GB em target/debug/incremental.
+incremental = false
 
 # Dependencies (zstd, blake3, argon2, rustls) run optimized in debug and test builds too.
 [profile.dev.package."*"]

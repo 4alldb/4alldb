@@ -1,3 +1,47 @@
+## [0.6.1] - 2026-12-19
+### Fixed
+- Vector index load no longer runs inside the statement: a collection is loaded once, on a
+  background thread, shared by every statement that needs it. A statement that times out or is
+  cancelled stops waiting but leaves the load running, so the work is never repeated nor
+  duplicated (a 443,792-passage collection took 124-266 s to build and every retry started a new
+  build, up to 9 GB of memory).
+- The built HNSW graph is saved as soon as it is built, together with the passage texts, and
+  graphs saved before are loaded in the background when a database opens: a restart reads the
+  file sequentially instead of walking every record on disk to rebuild the word index. The
+  periodic save writes only graphs that changed (0.5 rewrote a 522 MB file every 5 minutes).
+  Files written by 0.5/0.6.0 still load and are saved again with the texts; 0.5 reading a new
+  file rebuilds from the stored vectors.
+- Only HNSW builds wait for one another; reading a collection never waits behind the build of
+  another one.
+- Writes committed while a collection loads are replayed once the load is in.
+- `SHOW COLLECTIONS` and the plan's `est_rows` read the per-collection record counter instead of
+  copying every record of the collection (O(1) instead of O(N)).
+- `record_ids` scans keys only, without copying the documents.
+- Every write transaction uses redb quick-repair: reopening after a crash or a killed server is
+  near instant (a 4 GB database took 6 to 11 minutes of full repair on a hard disk).
+- Shutdown: after the grace period every running statement and index load is asked to stop, and
+  the runtime waits at most 5 s for blocking threads, so the service manager no longer kills the
+  process mid-work.
+- A closing engine waits for its background index loads, so the database file is closed
+  cleanly (`database closed` in the log); a process that exited with a load running left the
+  file to be repaired.
+- `storage convert` accepts a store whose last commit did not save the allocator state (any
+  store last written before quick-repair, or just repaired): it records the state with one empty
+  commit instead of failing with "Database repair aborted".
+- The periodic index save and the derived-layer step run off the connection accept loop.
+- Enterprise: opening (or repairing) one database no longer holds the catalog lock, so the other
+  databases keep answering; `SHOW DATABASES` no longer opens every database.
+- An equality lookup on an index reads only the entries of that value; it walked the whole
+  index (443,792 entries to return 7), which took over 30 s on a cold hard disk.
+- Note graph maturation stored the corpus size (capped at 50,000) as the record count, so any
+  collection past 100,000 records was due again at every worker tick, forever, holding the
+  write lock. It now stores the record count, learns on a read snapshot without the write lock,
+  stops on shutdown, and reads only the records it samples.
+- Secret guard: a multibyte character before `=` (`—`, `“`, an emoji) no longer panics.
+- Enterprise: `DROP COLLECTION` scans only the reference rows of the dropped collection's own
+  REFERENCES (none for a collection without masks); it read every reference row of the
+  database, over 900,000, to drop even an empty collection.
+
 ## [0.6.0] - 2026-12-19
 ### Added
 - Automatic note graph generation (ADR-0050, FR-133..FR-140)

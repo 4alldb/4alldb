@@ -338,6 +338,8 @@ async fn accept_loop(
     let mut save_tick = tokio::time::interval(Duration::from_secs(300));
     save_tick.tick().await;
     let mut derive_tick = tokio::time::interval(Duration::from_millis(250));
+    let mut save_job: Option<tokio::task::JoinHandle<()>> = None;
+    let mut derive_job: Option<tokio::task::JoinHandle<()>> = None;
     let (http_listener, http_state) = http.unzip();
     loop {
         tokio::select! {
@@ -346,20 +348,27 @@ async fn accept_loop(
                 if let Some(state) = &http_state {
                     state.sweep().await;
                 }
-                let d = dbs.clone();
-                // OR-07: save the vector graphs of every open database at intervals.
-                match tokio::task::spawn_blocking(move || save_all(d.as_ref())).await {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(err)) => tracing::warn!(code = %err.code, "periodic index save failed"),
-                    Err(err) => tracing::warn!(error = %err, "periodic index save did not finish"),
+                // OR-07: save the vector graphs of every open database at intervals. Off this
+                // loop: writing a graph of hundreds of MB must not hold back new connections.
+                if save_job.as_ref().is_none_or(tokio::task::JoinHandle::is_finished) {
+                    let d = dbs.clone();
+                    save_job = Some(tokio::task::spawn_blocking(move || {
+                        if let Err(err) = save_all(d.as_ref()) {
+                            tracing::warn!(code = %err.code, "periodic index save failed");
+                        }
+                    }));
                 }
             }
             _ = derive_tick.tick() => {
-                let d = dbs.clone();
-                match tokio::task::spawn_blocking(move || derive_all(d.as_ref())).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(err)) => tracing::warn!(code = %err.code, "derived-layer step failed"),
-                    Err(err) => tracing::warn!(error = %err, "derived-layer step did not finish"),
+                // One step at a time, off this loop: a maturation pass over a big collection
+                // takes minutes and must not hold back new connections.
+                if derive_job.as_ref().is_none_or(tokio::task::JoinHandle::is_finished) {
+                    let d = dbs.clone();
+                    derive_job = Some(tokio::task::spawn_blocking(move || {
+                        if let Err(err) = derive_all(d.as_ref()) {
+                            tracing::warn!(code = %err.code, "derived-layer step failed");
+                        }
+                    }));
                 }
             }
             // A finished task stays in the set until joined.
@@ -398,7 +407,15 @@ async fn accept_loop(
     drop((listener, http_listener));
     let grace = Duration::from_secs(cfg.shutdown_grace_secs);
     let _ = tokio::time::timeout(grace, async { while conns.join_next().await.is_some() {} }).await;
+    // What still runs after the grace (a statement, an index load) stops at its next check, so
+    // every database is closed cleanly instead of killed in the middle of the work.
+    for e in dbs.open_engines() {
+        e.stop_work();
+    }
     conns.abort_all();
+    for job in [save_job, derive_job].into_iter().flatten() {
+        let _ = tokio::time::timeout(Duration::from_secs(5), job).await;
+    }
     let d = dbs.clone();
     if let Ok(Err(err)) = tokio::task::spawn_blocking(move || save_all(d.as_ref())).await {
         tracing::error!(target: "4alldbd", code = %err.code, "saving vector indexes failed");

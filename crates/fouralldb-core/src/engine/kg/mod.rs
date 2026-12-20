@@ -10,14 +10,12 @@ pub(crate) mod ontology;
 pub(crate) mod resolve;
 pub(crate) mod validate;
 
-use super::lexical;
 use super::kv::{self, DV_META, Kv};
+use super::lexical;
 use super::{DbError, Engine};
 use extract::{ExtractOpts, MentionItem};
 use hearst::IsAEdge;
-use ontology::{
-    MAX_ALIAS, MAX_IS_A, MAX_RELATED, VEdge, VGraph, VNode, Violation, validate_graph,
-};
+use ontology::{MAX_ALIAS, MAX_IS_A, MAX_RELATED, VEdge, VGraph, VNode, Violation, validate_graph};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -406,7 +404,8 @@ fn sanitize(mut plan: KgPlan) -> KgPlan {
                 if let Some(key) = v.subject.strip_prefix("c:") {
                     let before = plan.mentions.len() + plan.aliases.len();
                     plan.mentions.retain(|m| m.key != key);
-                    plan.aliases.retain(|a| a.alias != key && a.canonical != key);
+                    plan.aliases
+                        .retain(|a| a.alias != key && a.canonical != key);
                     plan.is_a.retain(|e| e.hypo != key && e.hyper != key);
                     plan.related.retain(|e| e.a != key && e.b != key);
                     changed |= before != plan.mentions.len() + plan.aliases.len();
@@ -525,7 +524,10 @@ pub(crate) fn plan(
             first: g.first,
             sentences: g.sentences.iter().copied().collect(),
         });
-        surfaces.insert(key.clone(), (surface, kind, g.sentences.iter().copied().collect()));
+        surfaces.insert(
+            key.clone(),
+            (surface, kind, g.sentences.iter().copied().collect()),
+        );
     }
     // ALIAS_OF edges: aliases that appear in this note and whose canonical survived the cap.
     let mut aliases = Vec::new();
@@ -647,16 +649,22 @@ pub(crate) const KG_MIN_RECORDS: u64 = 20;
 /// Maximum gazetteer keys stored.
 pub(crate) const MAX_GAZ: usize = 10_000;
 
+/// Records between two checks of the engine's stop flag while learning.
+const CHECK_EVERY: usize = 1024;
+
 fn learn_gazetteer(
     kv: &dyn Kv,
+    e: &Engine,
     coll: &str,
     promoted: &HashSet<String>,
     secret: &HashSet<String>,
 ) -> Result<BTreeMap<String, GazEntry>, DbError> {
-    let mut ids = super::records::record_ids(kv, coll)?;
-    ids.truncate(bootstrap::MAX_SCAN);
+    let ids = super::records::record_ids_limit(kv, coll, bootstrap::MAX_SCAN)?;
     let mut found: BTreeMap<String, (u64, GazEntry)> = BTreeMap::new();
-    for id in ids {
+    for (n, id) in ids.into_iter().enumerate() {
+        if n % CHECK_EVERY == 0 {
+            e.check_stopping()?;
+        }
         let Some(doc) = super::records::load_doc(kv, coll, id)? else {
             continue;
         };
@@ -709,19 +717,22 @@ fn learn_gazetteer(
 
 fn build_corpus(
     kv: &dyn Kv,
+    e: &Engine,
     coll: &str,
     state: &KgState,
     promoted: &HashSet<String>,
     secret: &HashSet<String>,
 ) -> Result<Vec<CorpusNote>, DbError> {
-    let mut ids = super::records::record_ids(kv, coll)?;
-    ids.truncate(bootstrap::MAX_SCAN);
+    let ids = super::records::record_ids_limit(kv, coll, bootstrap::MAX_SCAN)?;
     let base = KgState {
         gazetteer: state.gazetteer.clone(),
         ..KgState::default()
     };
     let mut out = Vec::with_capacity(ids.len());
-    for id in ids {
+    for (n, id) in ids.into_iter().enumerate() {
+        if n % CHECK_EVERY == 0 {
+            e.check_stopping()?;
+        }
         let Some(doc) = super::records::load_doc(kv, coll, id)? else {
             continue;
         };
@@ -747,48 +758,76 @@ fn build_corpus(
     Ok(out)
 }
 
-/// Learns and stores the whole kg cache of one collection, synchronously (worker or rebuild).
-pub(crate) fn mature(
-    tx: &redb::WriteTransaction,
-    e: &Engine,
-    coll: &str,
-) -> Result<(), DbError> {
+/// The kg cache learned from one collection, ready to be stored.
+pub(crate) struct Learned {
+    gazetteer: BTreeMap<String, GazEntry>,
+    cooc: CoocFile,
+    patterns: PatternsFile,
+    resolved: resolve::ResolveResult,
+    /// Records of the collection when it was learned (what `due` compares with).
+    records: u64,
+}
+
+/// Learns the kg cache of one collection from a snapshot: only reads, so the worker runs it
+/// without the write lock. `None` when the note graph is off.
+pub(crate) fn learn(kv: &dyn Kv, e: &Engine, coll: &str) -> Result<Option<Learned>, DbError> {
     if !e.cfg.note_graph || e.cfg.derive == super::DeriveMode::Off {
-        return Ok(());
+        return Ok(None);
     }
-    super::records::collection(tx, coll)?;
-    let promoted = super::discover::promoted_paths(tx, e, coll);
-    let secret = super::derive_admin::quarantined(tx, coll)?;
-    let gazetteer = learn_gazetteer(tx, coll, &promoted, &secret)?;
+    let records = super::records::collection(kv, coll)?
+        .get("records")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let promoted = super::discover::promoted_paths(kv, e, coll);
+    let secret = super::derive_admin::quarantined(kv, coll)?;
+    let gazetteer = learn_gazetteer(kv, e, coll, &promoted, &secret)?;
     let base = KgState {
         gazetteer,
         ..KgState::default()
     };
-    let corpus = build_corpus(tx, coll, &base, &promoted, &secret)?;
-    let cooc = cooccur::learn(&corpus);
-    let patterns = bootstrap::learn(&corpus);
-    let resolved = resolve::learn(&corpus, base.gazetteer.keys().cloned());
-    kv::json_put(tx, DV_META, &cache_key(coll, "gaz"), &base.gazetteer)?;
-    kv::json_put(tx, DV_META, &cache_key(coll, "cooc"), &cooc)?;
-    kv::json_put(tx, DV_META, &cache_key(coll, "patterns"), &patterns)?;
-    kv::json_put(tx, DV_META, &cache_key(coll, "aliases"), &resolved.aliases)?;
-    kv::json_put(tx, DV_META, &cache_key(coll, "review"), &resolved.review)?;
-    kv::json_put(tx, DV_META, &cache_key(coll, "last"), &(corpus.len() as u64))?;
+    let corpus = build_corpus(kv, e, coll, &base, &promoted, &secret)?;
+    Ok(Some(Learned {
+        cooc: cooccur::learn(&corpus),
+        patterns: bootstrap::learn(&corpus),
+        resolved: resolve::learn(&corpus, base.gazetteer.keys().cloned()),
+        gazetteer: base.gazetteer,
+        records,
+    }))
+}
+
+/// Stores a learned kg cache. A collection dropped since it was learned is skipped.
+pub(crate) fn store(tx: &redb::WriteTransaction, coll: &str, l: &Learned) -> Result<(), DbError> {
+    if super::records::collection(tx, coll).is_err() {
+        return Ok(());
+    }
+    kv::json_put(tx, DV_META, &cache_key(coll, "gaz"), &l.gazetteer)?;
+    kv::json_put(tx, DV_META, &cache_key(coll, "cooc"), &l.cooc)?;
+    kv::json_put(tx, DV_META, &cache_key(coll, "patterns"), &l.patterns)?;
     kv::json_put(
         tx,
         DV_META,
-        &cache_key(coll, "version"),
-        &KG_METHOD_VERSION,
+        &cache_key(coll, "aliases"),
+        &l.resolved.aliases,
     )?;
+    kv::json_put(tx, DV_META, &cache_key(coll, "review"), &l.resolved.review)?;
+    // The record count, not the corpus size: the corpus stops at MAX_SCAN, so a collection past
+    // twice that was due again at every worker tick, forever.
+    kv::json_put(tx, DV_META, &cache_key(coll, "last"), &l.records)?;
+    kv::json_put(tx, DV_META, &cache_key(coll, "version"), &KG_METHOD_VERSION)?;
     Ok(())
 }
 
+/// Learns and stores the whole kg cache of one collection, synchronously (rebuild).
+pub(crate) fn mature(tx: &redb::WriteTransaction, e: &Engine, coll: &str) -> Result<(), DbError> {
+    super::records::collection(tx, coll)?;
+    match learn(tx, e, coll)? {
+        Some(l) => store(tx, coll, &l),
+        None => Ok(()),
+    }
+}
+
 /// True when a collection reaches 20 records and doubled since its last maturation.
-pub(crate) fn due(
-    kv: &dyn Kv,
-    cfg: &super::EngineConfig,
-    coll: &str,
-) -> Result<bool, DbError> {
+pub(crate) fn due(kv: &dyn Kv, cfg: &super::EngineConfig, coll: &str) -> Result<bool, DbError> {
     if !cfg.note_graph || cfg.derive == super::DeriveMode::Off {
         return Ok(false);
     }
@@ -905,5 +944,33 @@ mod tests {
             ]
         );
         assert!(validate_planned(&p).is_ok(), "{:?}", validate_planned(&p));
+    }
+
+    // @id TEST-UNIT-kg-due-big @fr FR-133 @type UNIT
+    #[test]
+    fn a_collection_past_twice_the_scan_limit_is_not_due_again_once_matured() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = Engine::open(dir.path(), super::super::EngineConfig::default()).unwrap();
+        let tx = kv::begin_write(&e.db).unwrap();
+        let n = 2 * bootstrap::MAX_SCAN as u64 + 1;
+        kv::json_put(
+            &tx,
+            super::super::kv::COLLECTIONS,
+            b"big",
+            &json!({"records": n}),
+        )
+        .unwrap();
+        assert!(due(&tx, &e.cfg, "big").unwrap(), "never matured");
+        let l = learn(&tx, &e, "big").unwrap().unwrap();
+        store(&tx, "big", &l).unwrap();
+        assert_eq!(
+            last_matured(&tx, "big").unwrap(),
+            n,
+            "the record count, not the corpus size"
+        );
+        assert!(
+            !due(&tx, &e.cfg, "big").unwrap(),
+            "due again only once it doubles"
+        );
     }
 }

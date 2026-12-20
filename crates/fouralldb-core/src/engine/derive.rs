@@ -65,12 +65,20 @@ impl Engine {
         let rkv = kv::read(&self.db)?;
         let queued = rkv.count(DV_QUEUE)?;
         let due = super::kg::due_collections(&rkv, &self.cfg)?;
+        // Learning reads up to MAX_SCAN records per collection: on this snapshot, without the
+        // write lock, so writes are not held back for the whole pass.
+        let mut learned = Vec::new();
+        for coll in &due {
+            if let Some(l) = super::kg::learn(&rkv, self, coll)? {
+                learned.push((coll.clone(), l));
+            }
+        }
         drop(rkv);
-        if queued == 0 && due.is_empty() {
+        if queued == 0 && learned.is_empty() {
             return Ok(0);
         }
         let _guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
-        let tx = self.db.begin_write().map_err(kv::storage)?;
+        let tx = kv::begin_write(&self.db)?;
         let rows: Vec<(Vec<u8>, Vec<u8>)> = if queued == 0 {
             Vec::new()
         } else {
@@ -87,8 +95,8 @@ impl Engine {
         for coll in &touched {
             super::discover::mature(&tx, self, coll)?;
         }
-        for coll in &due {
-            super::kg::mature(&tx, self, coll)?;
+        for (coll, l) in &learned {
+            super::kg::store(&tx, coll, l)?;
         }
         for k in &batch {
             kv::del(&tx, DV_QUEUE, k)?;

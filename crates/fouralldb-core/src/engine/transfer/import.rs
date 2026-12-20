@@ -419,7 +419,7 @@ fn import_graph_nodes(
         .write_lock
         .lock()
         .unwrap_or_else(|p| p.into_inner());
-    let tx = ctx.engine.db.begin_write().map_err(kv::storage)?;
+    let tx = kv::begin_write(&ctx.engine.db)?;
     let mut map = BTreeMap::new();
     for n in b.graph.iter().filter(|l| l["kind"] == json!("node")) {
         let id = KvGraph { kv: &tx }.next_ids().0;
@@ -483,7 +483,7 @@ fn finish_links(
         .write_lock
         .lock()
         .unwrap_or_else(|p| p.into_inner());
-    let tx = ctx.engine.db.begin_write().map_err(kv::storage)?;
+    let tx = kv::begin_write(&ctx.engine.db)?;
     let resolve = |k: &str| -> Result<Option<u64>, DbError> {
         match k.strip_prefix("rec:") {
             Some(old) => match known.get(old) {

@@ -3,6 +3,8 @@
 # No hardcoded secrets in tracked files (AGENTS.md §9). Test fixtures use obviously fake values.
 # The object_store option NAME `aws_secret_access_key` (ADR-0021) is plumbing, not a secret: only a
 # long literal value assigned to it counts.
+# The note-graph golden corpus (tests/data/kg_golden) holds credential-shaped fakes on purpose: it
+# proves the secret guard keeps them out of the graph.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 . scripts/i18n.sh
@@ -10,7 +12,7 @@ PATTERN='(BEGIN (RSA |EC )?PRIVATE KEY|aws_secret_access_key["[:space:]]*[=:]["[
 hits=""
 while read -r f; do
   [ -f "$f" ] || continue
-  case "$f" in docs/*|fuzz/*|*.md|crates/fouralldb-core/assets/*|scripts/check_secrets.sh) continue ;; esac
+  case "$f" in docs/*|fuzz/*|*.md|crates/fouralldb-core/assets/*|crates/fouralldb-core/tests/data/kg_golden/*|scripts/check_secrets.sh) continue ;; esac
   h=$(grep -nIE "$PATTERN" "$f" || true)
   [ -n "$h" ] && hits="$hits$f: $h"$'\n'
 done < <(git ls-files)

@@ -281,6 +281,7 @@
 "help.drop_index" = "Remove um índice. As consultas passam a varrer a coleção."
 "help.show_indexes" = "Lista os índices de uma coleção."
 "help.insert" = "Grava registros. DOC, NOTE e GRAPH são obrigatórios; BINARY STREAM anexa um arquivo. Nada é gravado se alguma parte falhar."
+"help.join" = "Relaciona os documentos de duas ou mais coleções num só statement: uma linha por registro da raiz com os casados de cada apelido. Sem máscaras os valores casam ignorando caixa, acentos e espaços; com máscaras precisam ser idênticos."
 "help.find" = "Busca registros por campos do documento, significado da nota (NOTE NEAR) e padrões de grafo (GRAPH MATCH). Para nomes e identificadores use USING LEXICAL: VECTOR também pontua nomes que não existem."
 "help.get" = "Lê um registro pelo ID."
 "help.update" = "Altera campos do documento, a nota, o grafo ou o binário de registros. Use IF VERSION para detectar alterações concorrentes."

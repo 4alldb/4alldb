@@ -19,6 +19,7 @@ Version 1: 2026-12-09.
 6. [INSERT](#6-insert)
 7. [GET](#7-get)
 8. [FIND IN (records)](#8-find-in-records)
+   - [8b. JOIN](#8b-join)
 9. [FIND kinds (system tables)](#9-find-kinds-system-tables)
 10. [UPDATE](#10-update)
 11. [DELETE](#11-delete)
@@ -94,6 +95,8 @@ A record is the tuple (D, V, G, B). D, V and G are mandatory; B holds zero or on
 | V | The note (UTF-8, not empty) plus one vector per passage | user (note), 4alldb (vectors) |
 | G | Cypher statement stored as owned nodes and relationships, anchored on `self` | user |
 | B | Optional binary, streamed in chunks | user |
+
+`D`, `V`, `G` and `B` may replace `DOC`, `NOTE`, `GRAPH` and `BINARY` wherever a statement names a part of a record (`INSERT INTO c D {...} V '...'`, `RETURN D, D.title, V`, `WHERE B.size > 0`, `SET D.x = 1`, `REMOVE B`, `FETCH B FROM ...`). Columns and errors keep the long names; command names (`GRAPH WRITE`, `CHECK GRAPH`) take no alias. A top-level field named `d`, `v`, `g` or `b` is written `DOC.d`.
 
 Rules:
 
@@ -255,6 +258,46 @@ FIND IN * WHERE DOC.tags CONTAINS 'science fiction'
   RETURN DOC.title, COLLECTION
   ORDER BY COLLECTION, DOC.title
   SKIP 0 LIMIT 20;
+```
+
+## 8b. JOIN
+
+```
+FIND IN <collection> [AS <alias>]
+  { [LEFT] JOIN <collection> [AS <alias>]
+      [ON <alias>.DOC.<path> = <alias>.DOC.<path> {AND ...}]
+      [USING FUZZY | NEAR [MIN SCORE <n>]] }
+  [WHERE ...] [RETURN ...] [ORDER BY ...] [SKIP <n>] [LIMIT <n>]
+```
+
+One statement relates the documents of collections of the current database (up to 4 joins). The alias defaults to the collection name and cannot be `D`, `V`, `G`, `B`, `DOC`, `NOTE`, `GRAPH`, `BINARY`, `META`, `ID`, `SCORE`, `COLLECTION` or `OWNER` (`4QL-JOIN-ALIAS-RESERVED`); a self-join needs `AS`. Each `ON` compares the joined collection with the root or one earlier join.
+
+| Topic | Rule |
+|---|---|
+| Result | one row per root record; the records each alias matched are listed under the alias (`"c": [{"id": ..., "doc": ...}]`). `count`, `SKIP`, `LIMIT`, `EXPECT` and `MAX` count roots |
+| Inner / `LEFT` | an inner join drops a root without a match (also through a chain); `LEFT` keeps it with `[]` |
+| `WHERE` | each condition joined by `AND` reads one alias: `WHERE o.DOC.total > 100 AND c.DOC.city = 'Rio'`; `OR`/`NOT` across aliases is refused (`4QL-JOIN-WHERE`) |
+| `RETURN` | `c` (the default projection of its records), `c.DOC.name`, `c.ID`, `c.SCORE`; without `RETURN c...` the alias is not shown when `RETURN` is present |
+| `ORDER BY` | root fields and `SCORE` only (`4QL-JOIN-ORDER`) |
+| Matching | case, accents and spacing are ignored; a number equals its canonical text (`10` = `"10"`, `"007"` ≠ 7); arrays match by element; null and absent never match. `4QL-JOIN-NORMALIZED` warns when a match relied on it |
+| `USING FUZZY` | similar text (trigrams), `MIN SCORE` 0.6 by default; the score is `c.SCORE` |
+| `USING NEAR` | similar meaning (embedding), `MIN SCORE` 0.75 by default |
+| Masks (enterprise) | fields declared in masks on both sides match only identical values by their type (`1.0` = `1`); `ON` may be omitted when `REFERENCES` declares the relation (`4QL-JOIN-AMBIGUOUS` when several); `FUZZY`/`NEAR` on them are ignored (`4QL-JOIN-STRICT`); `4QL-JOIN-STRICT-MISS` reports what normalization would have matched |
+| Writes | `UPDATE`/`DELETE` take the same clauses and change only the root; without `EXPECT` they are a dry run; `FUZZY`/`NEAR` are refused (`4QL-JOIN-APPROX-WRITE`) |
+| Proofs | `PROVE FIND` with a JOIN proves the roots and every record they matched in one bundle |
+| Speed | the key index of the joined collection is kept until the next write; the first join after a write reads the whole collection |
+
+```sql
+FIND IN orders AS o JOIN customers AS c ON o.DOC.customer = c.DOC.name
+  WHERE c.DOC.active = true
+  RETURN o.DOC.number, c.DOC.name
+  ORDER BY o.DOC.total DESC LIMIT 20;
+
+FIND IN sales AS s LEFT JOIN products AS p ON s.DOC.product = p.DOC.name USING FUZZY
+  RETURN s.DOC.product, p.DOC.name, p.SCORE;
+
+UPDATE orders AS o JOIN customers AS c ON o.DOC.customer = c.DOC.name
+  WHERE c.DOC.active = false SET DOC.blocked = true EXPECT 3;
 ```
 
 ## 9. FIND kinds (system tables)
@@ -740,6 +783,12 @@ Every error carries `code`, `message`, `line`, `column`, `fragment` and `hint` (
 | `4QL-UNSAFE-UPDATE`, `4QL-UNSAFE-DELETE` | update or delete without `ID`, `WHERE` or `ALL` |
 | `4QL-EXPECT-MISMATCH`, `4QL-MAX-AFFECTED` | affected count differs from `EXPECT`, or `MAX` was reached |
 | `4QL-SCOPE-STREAM` | `BINARY STREAM` inside a mass write |
+| `4QL-JOIN-SCOPE`, `4QL-JOIN-LIMIT` | a JOIN over several collections or databases; more than 4 joins |
+| `4QL-JOIN-ALIAS-RESERVED`, `4QL-JOIN-ALIAS-DUP` | an alias that is a reserved word, or used twice |
+| `4QL-JOIN-ON`, `4QL-JOIN-ON-REQUIRED`, `4QL-JOIN-AMBIGUOUS` | an `ON` that does not compare this join with an earlier alias; no `ON` and no declared relation; several declared relations |
+| `4QL-JOIN-WHERE`, `4QL-JOIN-ORDER` | a condition mixing aliases; `ORDER BY` a joined alias |
+| `4QL-JOIN-APPROX-WRITE` | `FUZZY`/`NEAR` in an `UPDATE`/`DELETE` |
+| `4QL-JOIN-NORMALIZED`, `4QL-JOIN-STRICT`, `4QL-JOIN-STRICT-MISS` (warnings) | a match relied on normalization; `FUZZY`/`NEAR` ignored on masked fields; masked fields left out what normalization would match |
 
 `EXP-TARGET`, `IMP-MANIFEST`, `IMP-FORMAT`, `IMP-CHECKSUM`, `IMP-GRAPH` (EXPORT/IMPORT).
 

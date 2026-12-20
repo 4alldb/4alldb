@@ -916,6 +916,11 @@ pub const HELP_TOPICS: &[HelpTopic] = &[
         "FIND BINARIES WHERE media_type = 'image/jpeg' RETURN hash, size LIMIT 10;",
     ),
     (
+        "JOIN",
+        "FIND IN a [AS x] [LEFT] JOIN b [AS y] [ON x.DOC.p = y.DOC.q {AND ...}] [USING FUZZY|NEAR [MIN SCORE n]] [WHERE ...] [RETURN ...]; also UPDATE/DELETE",
+        "FIND IN orders AS o JOIN customers AS c ON o.DOC.customer = c.DOC.name WHERE c.DOC.active = true RETURN o.DOC.number, c.DOC.name;",
+    ),
+    (
         "GET",
         "GET FROM collection ID 'id' [RETURN items]",
         "GET FROM books ID '018f3c2e-7a41-7c3b-9d52-4e8a1b6f0c27' VERBOSITY full;",

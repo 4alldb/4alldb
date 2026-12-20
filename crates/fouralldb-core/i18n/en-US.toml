@@ -280,6 +280,7 @@
 "help.drop_index" = "Removes an index. Queries then scan the collection."
 "help.show_indexes" = "Lists the indexes of a collection."
 "help.insert" = "Stores records. DOC, NOTE and GRAPH are mandatory; BINARY STREAM attaches a file. Nothing is stored if any part fails."
+"help.join" = "Relates the documents of two or more collections in one statement: one row per root record with the matches of each alias. Without masks values match ignoring case, accents and spacing; with masks they must be identical."
 "help.find" = "Searches records by document fields, note meaning (NOTE NEAR) and graph patterns (GRAPH MATCH). For names and identifiers use USING LEXICAL: VECTOR also scores names that do not exist."
 "help.get" = "Reads one record by ID."
 "help.update" = "Changes document fields, the note, the graph or the binary of records. Use IF VERSION to detect concurrent changes."

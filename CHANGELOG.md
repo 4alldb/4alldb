@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.6.3] - 2026-12-20
 ### Fixed
 - A node a user `GRAPH` creates without any relationship (`MERGE (a:Author {name: 'X'})`) is kept
   again: since 0.6.0, rebuilding the generated graph deleted every owned node left without

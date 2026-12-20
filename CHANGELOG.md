@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.6.1] - 2026-12-20
 ### Added
 - `JOIN` between documents of collections of one database, in one statement:
   `FIND IN orders AS o [LEFT] JOIN customers AS c ON o.DOC.customer = c.DOC.name WHERE c.DOC.active = true`.
@@ -20,7 +20,6 @@
   used to compare a field literally named `D.title` and matched nothing. A top-level field named
   `d`, `v`, `g` or `b` is written `DOC.d`.
 
-## [0.6.1] - 2026-12-19
 ### Fixed
 - Vector index load no longer runs inside the statement: a collection is loaded once, on a
   background thread, shared by every statement that needs it. A statement that times out or is

@@ -21,6 +21,11 @@
   `d`, `v`, `g` or `b` is written `DOC.d`.
 
 ### Fixed
+- An English note is tagged `IN_LANGUAGE` again: 0.6.0 dropped "on" from the English function
+  words, so short English notes were left without a language.
+- `4alldb ingest --codebase` no longer fails on documentation sections: they now link to
+  requirements and symbols with `CITES`, since 0.6.0 reserves `MENTIONS` for the note graph. The
+  pipeline version is 2, so the next ingest of an indexed repository rewrites it.
 - Vector index load no longer runs inside the statement: a collection is loaded once, on a
   background thread, shared by every statement that needs it. A statement that times out or is
   cancelled stops waiting but leaves the load running, so the work is never repeated nor

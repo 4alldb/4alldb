@@ -13,6 +13,7 @@ use crate::fql::{Cond, JoinSpec, JoinUsing, Projection, Verbosity};
 use crate::id::Uuid;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Keys of one document for the ON paths: tuples of normalized values.
 const MAX_KEYS: usize = 64;
@@ -61,7 +62,13 @@ type Match = (Uuid, Option<f32>);
 /// Alias → its collection and the documents read for it.
 type Docs = HashMap<String, (String, HashMap<Uuid, Map<String, Value>>)>;
 /// Key tuple → records holding it and the raw texts behind it.
-type KeyIndex = HashMap<Vec<String>, (Vec<Uuid>, HashSet<Vec<String>>)>;
+pub(crate) type KeyIndex = HashMap<Vec<String>, (Vec<Uuid>, HashSet<Vec<String>>)>;
+/// Key indexes by collection and paths, each valid for one write generation.
+pub(crate) type Cache = HashMap<(String, Vec<String>), (u64, Arc<KeyIndex>)>;
+/// Indexes kept at once.
+// shortcut: the cache is cleared when full and holds whole collections; an LRU and a byte
+// budget when large collections are joined by many paths.
+const MAX_CACHED: usize = 16;
 /// Scores of one outer text against every distinct inner text.
 type Scorer<'a> = Box<dyn Fn(&str) -> Vec<(usize, f32)> + 'a>;
 
@@ -184,6 +191,54 @@ fn cancelled(ctx: &Ctx<'_>) -> Result<(), DbError> {
     Ok(())
 }
 
+/// Key index of every record of `coll`.
+fn build_index(ctx: &Ctx<'_>, docs: &Hits, paths: &[&doc::DocPath]) -> Result<KeyIndex, DbError> {
+    let mut ix: KeyIndex = HashMap::new();
+    for (id, d) in docs {
+        cancelled(ctx)?;
+        let r = raw(d, paths);
+        for k in keys(d, paths) {
+            let e = ix.entry(k).or_default();
+            e.0.push(*id);
+            e.1.insert(r.clone());
+        }
+    }
+    Ok(ix)
+}
+
+/// The key index of the whole collection, from the cache when no write happened since (`generation`).
+fn index_for(
+    ctx: &Ctx<'_>,
+    kv: &dyn Kv,
+    coll: &str,
+    paths: &[&doc::DocPath],
+    generation: u64,
+) -> Result<(Arc<KeyIndex>, bool), DbError> {
+    let key = (
+        coll.to_owned(),
+        paths.iter().map(|p| p.as_string()).collect(),
+    );
+    let lock = || {
+        ctx.engine
+            .join_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    };
+    if let Some((g, ix)) = lock().get(&key)
+        && *g == generation
+    {
+        return Ok((ix.clone(), true));
+    }
+    let all = candidates(ctx, kv, coll, None)?;
+    let ix = Arc::new(build_index(ctx, &all, paths)?);
+    let mut c = lock();
+    if c.len() >= MAX_CACHED {
+        c.clear();
+    }
+    c.insert(key, (generation, ix.clone()));
+    Ok((ix, false))
+}
+
 /// Text of a pair shown in a warning, unless either side may hold a credential.
 fn example(kv: &dyn Kv, sides: [(&str, &str, &str); 2]) -> Result<String, DbError> {
     for (coll, path, value) in sides {
@@ -200,6 +255,10 @@ fn example(kv: &dyn Kv, sides: [(&str, &str, &str); 2]) -> Result<String, DbErro
 
 /// Applies the joins to the root `hits`: keeps the roots that satisfy them (FR-134) and returns
 /// what each kept root matched. `write`: the statement changes the roots (FR-137).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the statement, its snapshot and generation, the joins, the split WHERE and the roots"
+)]
 pub(crate) fn run(
     ctx: &Ctx<'_>,
     kv: &dyn Kv,
@@ -208,6 +267,7 @@ pub(crate) fn run(
     sides: &HashMap<String, Cond>,
     hits: &mut Hits,
     write: bool,
+    generation: Option<u64>,
 ) -> Result<Joined, DbError> {
     let mut out = Joined {
         joins: Vec::new(),
@@ -246,8 +306,25 @@ pub(crate) fn run(
             ));
         }
         let outer_alias = j.on[0].outer.clone();
-        let inner = candidates(ctx, kv, &j.collection, sides.get(&j.alias))?;
+        let side = sides.get(&j.alias);
         let inner_paths: Vec<&doc::DocPath> = j.on.iter().map(|o| &o.inner_path).collect();
+        // Exact matches probe a cached index of the whole collection; the side's own conditions
+        // are then read only on the records that matched.
+        let cached = match (j.using, generation) {
+            (JoinUsing::Exact, Some(g)) => {
+                Some(index_for(ctx, kv, &j.collection, &inner_paths, g)?)
+            }
+            _ => None,
+        };
+        let mut inner = match cached {
+            Some(_) => Vec::new(),
+            None => candidates(ctx, kv, &j.collection, side)?,
+        };
+        let reused = cached.as_ref().is_some_and(|c| c.1);
+        let later_outer = spec
+            .joins
+            .iter()
+            .any(|k| k.on.iter().any(|o| o.outer == j.alias));
         let outer_paths: Vec<&doc::DocPath> = j.on.iter().map(|o| &o.outer_path).collect();
         let (outer_coll, outer_docs) = docs
             .get(&outer_alias)
@@ -256,17 +333,12 @@ pub(crate) fn run(
         let mode = match j.using {
             JoinUsing::Exact => {
                 // Hash join: key → inner records, and the raw texts behind each key.
-                let mut ix: KeyIndex = HashMap::new();
-                for (id, d) in &inner {
-                    cancelled(ctx)?;
-                    let r = raw(d, &inner_paths);
-                    for k in keys(d, &inner_paths) {
-                        let e = ix.entry(k).or_default();
-                        e.0.push(*id);
-                        e.1.insert(r.clone());
-                    }
-                }
-                let (mut differ, mut sample) = (0u64, None);
+                let ix = match &cached {
+                    Some((ix, _)) => ix.clone(),
+                    None => Arc::new(build_index(ctx, &inner, &inner_paths)?),
+                };
+                // Outer records whose match needed normalization, and the inner ids of that key.
+                let mut normalized: Vec<(Vec<Uuid>, (String, String))> = Vec::new();
                 for (oid, od) in outer_docs {
                     cancelled(ctx)?;
                     let r = raw(od, &outer_paths);
@@ -275,11 +347,8 @@ pub(crate) fn run(
                         if let Some((ids, raws)) = ix.get(&k) {
                             found.extend(ids.iter().map(|i| (*i, None)));
                             if !raws.contains(&r) {
-                                differ += 1;
-                                if sample.is_none() {
-                                    let other = raws.iter().next().cloned().unwrap_or_default();
-                                    sample = Some((r.join(", "), other.join(", ")));
-                                }
+                                let other = raws.iter().next().cloned().unwrap_or_default();
+                                normalized.push((ids.clone(), (r.join(", "), other.join(", "))));
                             }
                         }
                     }
@@ -289,7 +358,22 @@ pub(crate) fn run(
                         link.insert(*oid, found);
                     }
                 }
-                if let Some((a, b)) = sample {
+                if cached.is_some() && (side.is_some() || later_outer) {
+                    let mut ids: Vec<Uuid> = link.values().flatten().map(|m| m.0).collect();
+                    ids.sort();
+                    ids.dedup();
+                    inner = records::filter_ids(ctx, kv, &j.collection, side, ids)?;
+                    if side.is_some() {
+                        let keep: HashSet<Uuid> = inner.iter().map(|(i, _)| *i).collect();
+                        link.retain(|_, v| {
+                            v.retain(|m| keep.contains(&m.0));
+                            !v.is_empty()
+                        });
+                        normalized.retain(|(ids, _)| ids.iter().any(|i| keep.contains(i)));
+                    }
+                }
+                let differ = normalized.len();
+                if let Some((_, (a, b))) = normalized.into_iter().next() {
                     let (op, ip) = (outer_paths[0].as_string(), inner_paths[0].as_string());
                     let ex = example(kv, [(outer_coll, &op, &a), (&j.collection, &ip, &b)])?;
                     out.warnings.push((
@@ -409,6 +493,7 @@ pub(crate) fn run(
             "on": "explicit",
             "mode": mode,
             "strategy": "hash_join",
+            "index": if reused { "cached" } else if cached.is_some() { "built" } else { "statement" },
             "est_rows": inner.len(),
             "est_cost": inner.len() + outer_docs.len(),
             "ms": started.elapsed().as_secs_f64() * 1e3,

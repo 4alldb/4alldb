@@ -29,3 +29,18 @@ Machine as above (rotational SATA disk, fsync ≈ 99 ms), debug test build, core
 | `segmented` (64 MiB segments, `db.redb.d/`) | **3.7/s** | 0.0639 ms | 0.6513 ms |
 
 The segment directory adds one manifest write + directory fsync per commit and one file lookup per segment boundary, so it is ~20% slower on this disk while keeping GET under 1 ms. The rclone case (`TEST-E2E-storage-103`, ignored by default) mounts a local remote with `--vfs-cache-mode full`; when FUSE is unavailable the test skips. In rclone VFS, fsync only guarantees the local cache: uploads are asynchronous and a machine crash can lose commits not yet uploaded (the warning text shown by the server/CLI).
+
+## JOIN (ADR-0050, FR-133)
+
+`TMPDIR=/dev/shm cargo test --release -p fouralldb-core --test join_bench -- --ignored --nocapture`,
+10,000 orders joined to 100,000 customers by a normalized name, 10 runs (2026-12-20, 4 cores, debug-free release).
+
+| Query | p50 | p95 |
+|---|---|---|
+| all roots, `LIMIT 100` | 113 ms | 1,136 ms (the first run builds the key index) |
+| joined side filtered (`WHERE c.DOC.city = 'Rio'`) | 161 ms | 169 ms |
+| root filtered (`WHERE o.DOC.no < 100`) | 46 ms | 46 ms |
+| plain scan of the 100,000 customers, no JOIN | 469 ms | 586 ms |
+
+The key index of the joined collection is built once (about 1.1 s here) and reused until the next
+write to the database; before the cache every query took about 1.1 s. A write never reads it.

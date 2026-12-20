@@ -360,6 +360,10 @@ pub struct Engine {
     evidence: Option<evidence::State>,
     clock: std::sync::Arc<dyn time::Clock>,
     write_lock: std::sync::Mutex<()>,
+    /// Odd while a writer holds `write_lock` (a seqlock over every write, ADR-0050).
+    write_gen: std::sync::atomic::AtomicU64,
+    /// JOIN key indexes valid for one write generation.
+    join_cache: std::sync::Mutex<join::Cache>,
     sync: group_commit::GroupSync,
     flushes: std::sync::atomic::AtomicU64,
     dir: std::path::PathBuf,
@@ -512,6 +516,8 @@ impl Engine {
             evidence,
             clock,
             write_lock: std::sync::Mutex::new(()),
+            write_gen: std::sync::atomic::AtomicU64::new(0),
+            join_cache: std::sync::Mutex::new(join::Cache::default()),
             sync: group_commit::GroupSync::default(),
             flushes: std::sync::atomic::AtomicU64::new(0),
             dir: dir.to_owned(),
@@ -669,14 +675,24 @@ impl Engine {
 
     /// Takes the single write lock, saying so when another statement held it for long: that wait
     /// is otherwise indistinguishable from a slow disk.
-    pub(crate) fn write_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+    pub(crate) fn write_guard(&self) -> WriteHold<'_> {
         let started = std::time::Instant::now();
         let guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
         let wait_ms = started.elapsed().as_millis() as u64;
         if wait_ms >= 1000 {
             tracing::warn!(target: "slow_query", wait_ms, "waited for the write lock");
         }
-        guard
+        self.write_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        WriteHold {
+            _guard: guard,
+            generation: &self.write_gen,
+        }
+    }
+
+    /// The write generation: even when no writer holds the lock (ADR-0050).
+    pub(crate) fn write_gen(&self) -> u64 {
+        self.write_gen.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Records a slow statement: counts it and keeps the last 100 for `SHOW SLOW` (NFR-07).
@@ -903,6 +919,20 @@ impl Ctx<'_> {
 
     pub fn now(&self) -> String {
         time::rfc3339(self.engine.clock.now())
+    }
+}
+
+/// The write lock, held; the generation becomes even again when it is released.
+pub(crate) struct WriteHold<'a> {
+    _guard: std::sync::MutexGuard<'a, ()>,
+    generation: &'a std::sync::atomic::AtomicU64,
+}
+
+impl Drop for WriteHold<'_> {
+    fn drop(&mut self) {
+        // Runs before `_guard` is released: no other writer can start in between.
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 

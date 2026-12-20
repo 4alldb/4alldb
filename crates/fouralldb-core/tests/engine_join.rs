@@ -374,3 +374,38 @@ fn an_index_on_the_joined_field_changes_nothing_in_the_result() {
     db.run("CREATE INDEX ON orders (customer)");
     assert_eq!(sorted(nos(&db.run(JOIN))), before);
 }
+
+fn index_step(o: &Outcome) -> Value {
+    o.plan.as_ref().unwrap()["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["step"] == json!("join"))
+        .unwrap()["index"]
+        .clone()
+}
+
+// @id TEST-INT-join-013 @fr FR-133 @fr FR-136 @type INTEGRATION
+#[test]
+fn a_repeated_join_reuses_its_index_and_every_write_invalidates_it() {
+    let mut db = shop();
+    let q = format!("{JOIN} VERBOSITY debug");
+    assert_eq!(index_step(&db.run(&q)), json!("built"));
+    assert_eq!(index_step(&db.run(&q)), json!("cached"));
+    // A filter on the joined side is read on the matches only, from the same index.
+    let side = db.run(&format!(
+        "{JOIN} WHERE c.DOC.active = false VERBOSITY debug"
+    ));
+    assert_eq!(
+        (index_step(&side), sorted(nos(&side))),
+        (json!("cached"), vec![2, 3])
+    );
+    db.run(r#"UPDATE customers WHERE DOC.name = 'Bruno Lima' SET DOC.name = "Bruno Costa""#);
+    let after = db.run(&q);
+    assert_eq!(index_step(&after), json!("built"), "an update invalidates");
+    assert_eq!(nos(&after), vec![1]);
+    db.run(r#"INSERT INTO customers DOC {"name": "nobody"} NOTE 'n'"#);
+    assert_eq!(sorted(nos(&db.run(&q))), vec![1, 4], "an insert is seen");
+    db.run("DELETE FROM customers WHERE DOC.name = 'Ana Souza'");
+    assert_eq!(nos(&db.run(&q)), vec![4], "a delete is seen");
+}

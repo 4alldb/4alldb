@@ -77,7 +77,7 @@ impl Engine {
         if queued == 0 && learned.is_empty() {
             return Ok(0);
         }
-        let _guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = self.write_guard();
         let tx = kv::begin_write(&self.db)?;
         let rows: Vec<(Vec<u8>, Vec<u8>)> = if queued == 0 {
             Vec::new()

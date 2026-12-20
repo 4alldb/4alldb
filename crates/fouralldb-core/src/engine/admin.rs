@@ -32,7 +32,7 @@ fn valid_name(n: &str) -> bool {
         && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
 }
 
-fn lock<'a>(ctx: &'a Ctx<'_>) -> std::sync::MutexGuard<'a, ()> {
+fn lock<'a>(ctx: &'a Ctx<'_>) -> super::WriteHold<'a> {
     ctx.engine.write_guard()
 }
 
@@ -1112,7 +1112,7 @@ pub(crate) fn create_user(
     }
     check_password(pw)?;
     let hash = hash_secret(pw)?;
-    let _g = e.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+    let _g = e.write_guard();
     let tx = kv::begin_write(&e.db)?;
     if tx.get(USERS, name.as_bytes())?.is_some() {
         return Err(DbError::new(

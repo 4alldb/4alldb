@@ -415,11 +415,7 @@ fn import_graph_nodes(
     if let Some(m) = meta_get(ctx, &key)? {
         return serde_json::from_value(m).map_err(io_err);
     }
-    let _g = ctx
-        .engine
-        .write_lock
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let _g = ctx.engine.write_guard();
     let tx = kv::begin_write(&ctx.engine.db)?;
     let mut map = BTreeMap::new();
     for n in b.graph.iter().filter(|l| l["kind"] == json!("node")) {
@@ -479,11 +475,7 @@ fn finish_links(
     nodes: &BTreeMap<String, u64>,
     done_key: &str,
 ) -> Result<(), DbError> {
-    let _g = ctx
-        .engine
-        .write_lock
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let _g = ctx.engine.write_guard();
     let tx = kv::begin_write(&ctx.engine.db)?;
     let resolve = |k: &str| -> Result<Option<u64>, DbError> {
         match k.strip_prefix("rec:") {

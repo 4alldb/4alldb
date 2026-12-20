@@ -681,7 +681,7 @@ fn index_del(
     Ok(())
 }
 
-fn write_lock<'a>(ctx: &'a Ctx<'_>) -> std::sync::MutexGuard<'a, ()> {
+fn write_lock<'a>(ctx: &'a Ctx<'_>) -> super::WriteHold<'a> {
     ctx.engine.write_guard()
 }
 
@@ -1361,6 +1361,26 @@ fn scan_hint(
 /// Records matching a query, with their documents.
 pub(super) type Hits = Vec<(Uuid, Map<String, Value>)>;
 
+/// Records among `ids` that satisfy `cond`, with their documents: the condition is read only
+/// on these records (a JOIN side, FR-135).
+pub(super) fn filter_ids(
+    ctx: &Ctx<'_>,
+    kv: &dyn Kv,
+    coll: &str,
+    cond: Option<&Cond>,
+    ids: Vec<Uuid>,
+) -> Result<Hits, DbError> {
+    let mut q = build_query(ctx, kv, coll, cond)?;
+    q.candidates = Some(match q.candidates.take() {
+        Some(c) => {
+            let keep: HashSet<Uuid> = ids.into_iter().collect();
+            c.into_iter().filter(|i| keep.contains(i)).collect()
+        }
+        None => ids,
+    });
+    matching(ctx, kv, coll, &q)
+}
+
 pub(super) fn matching(ctx: &Ctx<'_>, kv: &dyn Kv, coll: &str, q: &Query) -> Result<Hits, DbError> {
     let ids = match &q.candidates {
         Some(c) => c.clone(),
@@ -1533,7 +1553,11 @@ pub(crate) fn find_matched(
     ctx: &Ctx<'_>,
     f: &Find,
 ) -> Result<(Outcome, Vec<(String, Uuid)>), DbError> {
+    let before = ctx.engine.write_gen();
     let kv = kv::read(&ctx.engine.db)?;
+    // The snapshot is the state at `before` when no writer started meanwhile (ADR-0050).
+    let generation =
+        (before.is_multiple_of(2) && ctx.engine.write_gen() == before).then_some(before);
     let colls = resolve_scope(ctx, &kv, &f.scope)?;
     if f.scope.is_multi() {
         return Ok((find_multi(ctx, &kv, f, &colls)?, Vec::new()));
@@ -1554,7 +1578,7 @@ pub(crate) fn find_matched(
     let mut hits = matching(ctx, &kv, coll, &q)?;
     let joined = match (&f.join, &split) {
         (Some(j), Some(s)) => Some(super::join::run(
-            ctx, &kv, coll, j, &s.sides, &mut hits, false,
+            ctx, &kv, coll, j, &s.sides, &mut hits, false, generation,
         )?),
         _ => None,
     };
@@ -1792,7 +1816,8 @@ fn select(
         };
         let q = build_query(ctx, kv, coll, id_cond.as_ref().or(split.root.as_ref()))?;
         let mut hits = matching(ctx, kv, coll, &q)?;
-        let j = super::join::run(ctx, kv, coll, spec, &split.sides, &mut hits, true)?;
+        // A write reads its own snapshot, never a cached index.
+        let j = super::join::run(ctx, kv, coll, spec, &split.sides, &mut hits, true, None)?;
         for (code, args) in &j.warnings {
             if !out.warnings.iter().any(|w| w.code == *code) {
                 out.warn(code, args);

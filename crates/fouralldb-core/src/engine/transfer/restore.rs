@@ -51,7 +51,7 @@ impl Engine {
         items: impl IntoIterator<Item = (String, T)>,
         mut write: impl FnMut(&redb::WriteTransaction, T) -> Result<Value, DbError>,
     ) -> Result<(), DbError> {
-        let guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let guard = self.write_guard();
         let tx = kv::begin_write(&self.db)?;
         for (key, item) in items {
             if tx.get(META, key.as_bytes())?.is_some() {

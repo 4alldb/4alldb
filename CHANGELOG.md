@@ -7,7 +7,8 @@
   and number-as-text (`"10"` = 10, `"007"` ≠ 7); `USING FUZZY` (trigrams) and `USING NEAR`
   (embedding) match approximately, with a score. `UPDATE`/`DELETE` take a JOIN to select the
   root records: a dry run without `EXPECT`, never approximate. `4QL-JOIN-NORMALIZED` warns when
-  a match relied on normalization. Up to 4 joins; `PROVE FIND` with a JOIN is not yet supported.
+  a match relied on normalization. Up to 4 joins. `PROVE FIND` with a JOIN proves the roots and
+  every record they matched in one bundle.
 - `D`, `V`, `G` and `B` stand for `DOC`, `NOTE`, `GRAPH` and `BINARY` wherever a statement names a
   part of a record: `INSERT ... D {...} V '...'`, `RETURN D, D.title, V.passages`,
   `WHERE D.year < 1970 AND V NEAR '...' AND G MATCH (...) AND B.size > 0`, `SET D.x = 1`,

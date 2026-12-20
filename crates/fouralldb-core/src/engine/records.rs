@@ -1525,10 +1525,18 @@ fn columns(ret: &[Projection], verbosity: Verbosity, scored: Scored) -> Vec<Stri
 }
 
 pub(crate) fn find(ctx: &Ctx<'_>, f: &Find) -> Result<Outcome, DbError> {
+    find_matched(ctx, f).map(|(o, _)| o)
+}
+
+/// FIND, and the records the JOINs matched for the returned rows (for `PROVE FIND`, FR-139).
+pub(crate) fn find_matched(
+    ctx: &Ctx<'_>,
+    f: &Find,
+) -> Result<(Outcome, Vec<(String, Uuid)>), DbError> {
     let kv = kv::read(&ctx.engine.db)?;
     let colls = resolve_scope(ctx, &kv, &f.scope)?;
     if f.scope.is_multi() {
-        return find_multi(ctx, &kv, f, &colls);
+        return Ok((find_multi(ctx, &kv, f, &colls)?, Vec::new()));
     }
     let coll: &str = colls.first().map(String::as_str).unwrap_or_default();
     collection(&kv, coll)?;
@@ -1655,10 +1663,12 @@ pub(crate) fn find(ctx: &Ctx<'_>, f: &Find) -> Result<Outcome, DbError> {
             out.warn(code, args);
         }
     }
+    let mut matched_records = Vec::new();
     for (id, d) in &page {
         let mut r = row(&kv, *id, d, &ret, score_of(&q, *id), ctx.verbosity, coll)?;
         if let Some(j) = &joined {
             j.extend_row(&kv, *id, &mut r, &f.ret, ctx.verbosity)?;
+            matched_records.extend(j.matched(*id));
         }
         out.rows.push(r);
         out.ids.push(id.to_string());
@@ -1685,7 +1695,7 @@ pub(crate) fn find(ctx: &Ctx<'_>, f: &Find) -> Result<Outcome, DbError> {
         steps.extend(joined.map(|j| j.plan).unwrap_or_default());
         out.plan = Some(json!({"steps": steps, "total_ms": started.elapsed().as_secs_f64() * 1e3}));
     }
-    Ok(out)
+    Ok((out, matched_records))
 }
 
 pub(crate) fn plan_find(ctx: &Ctx<'_>, f: &Find) -> Result<Value, DbError> {

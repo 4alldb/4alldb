@@ -493,6 +493,18 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 }
 
 impl Joined {
+    /// Every record any alias matched for `root`, with its collection.
+    pub(crate) fn matched(&self, root: Uuid) -> Vec<(String, Uuid)> {
+        let Some(per) = self.rows.get(&root) else {
+            return Vec::new();
+        };
+        self.joins
+            .iter()
+            .zip(per)
+            .flat_map(|((_, coll), m)| m.iter().map(move |(id, _)| (coll.clone(), *id)))
+            .collect()
+    }
+
     /// Aliases shown as columns: every one without RETURN, else those RETURN names.
     pub(crate) fn columns(&self, ret: &[Projection]) -> Vec<String> {
         self.joins

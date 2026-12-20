@@ -279,3 +279,38 @@ fn a_read_only_user_may_prove_but_not_checkpoint_or_check() {
     assert_eq!(db.code("EVIDENCE CHECKPOINT"), "AUTH-FORBIDDEN");
     assert_eq!(db.code("EVIDENCE CHECK"), "AUTH-FORBIDDEN");
 }
+
+// @id TEST-INT-evid-join @fr FR-139 @fr FR-113 @type INTEGRATION
+#[test]
+fn prove_find_with_a_join_proves_the_roots_and_their_matches_in_one_bundle() {
+    let mut db = TestDb::new();
+    db.run("CREATE COLLECTION authors");
+    db.run("CREATE COLLECTION books");
+    db.run(r#"INSERT INTO authors DOC {"name": "Ursula Le Guin"} NOTE 'a', DOC {"name": "Ninguém"} NOTE 'b'"#);
+    db.run(
+        r#"INSERT INTO books DOC {"t": "A", "by": "ursula le guin"} NOTE 'c',
+           DOC {"t": "B", "by": "Ursula Le Guin"} NOTE 'd', DOC {"t": "C", "by": "x"} NOTE 'e'"#,
+    );
+    let q = "PROVE FIND IN books AS bk JOIN authors AS a ON bk.DOC.by = a.DOC.name RETURN bk.DOC.t";
+    let o = db.run(q);
+    assert_eq!(o.rows.len(), 2);
+    // Two books and their one author: the shared match is proved once.
+    assert_eq!(o.counts["proved"], 3);
+    let pk = public_key(&mut db);
+    let text = serde_json::to_string(&o.extra["evidence"]).unwrap();
+    let r = bundle::verify(&bundle::parse(&text, 1 << 22).unwrap(), &pk).unwrap();
+    assert_eq!(r.records, 3);
+    let collections: Vec<String> = o.extra["evidence"]["proofs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["collection"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        collections.iter().filter(|c| *c == "authors").count(),
+        1,
+        "{collections:?}"
+    );
+    let tampered = text.replacen("\"authors\"", "\"author5\"", 1);
+    assert!(bundle::verify(&bundle::parse(&tampered, 1 << 22).unwrap(), &pk).is_err());
+}

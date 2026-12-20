@@ -425,16 +425,19 @@ fn id_of(ctx: &Ctx<'_>, a: &Arg) -> Result<Uuid, DbError> {
     crate::id::parse_id(&s).ok_or_else(|| DbError::new("4QL-ID-INVALID", &[("id", s)]))
 }
 
-/// One proof per record of `ids`, all against one checkpoint.
-fn prove(ctx: &Ctx<'_>, coll: &str, ids: &[Uuid], payload: bool) -> Result<Value, DbError> {
+/// One proof per `(collection, id)`, all against one checkpoint.
+fn prove(ctx: &Ctx<'_>, items: &[(String, Uuid)], payload: bool) -> Result<Value, DbError> {
     let st = state(ctx)?;
     let _g = ctx.engine.write_guard();
     let tx = kv::begin_write(&ctx.engine.db)?;
-    collection(&tx, coll)?;
+    for (coll, _) in items {
+        collection(&tx, coll)?;
+    }
     let (cp, fresh) = snapshot(&tx, ctx, st)?;
     let nodes = KvNodes(&tx);
     let mut proofs = Vec::new();
-    for id in ids {
+    for (coll, id) in items {
+        let coll = coll.as_str();
         let key = cur_key(coll, *id);
         if kv::json_get::<Value>(&tx, EV_TOMBSTONES, &key)?.is_some() {
             return Err(DbError::new("EVD-TOMBSTONED", &[("id", id.to_string())]));
@@ -497,7 +500,7 @@ pub(crate) fn prove_record(
     payload: bool,
 ) -> Result<Outcome, DbError> {
     let id = id_of(ctx, id)?;
-    let b = prove(ctx, coll, &[id], payload)?;
+    let b = prove(ctx, &[(coll.to_owned(), id)], payload)?;
     Ok(with_bundle(Outcome::new(ctx.verbosity), b, 1))
 }
 
@@ -513,33 +516,48 @@ fn reads_derived(c: &Cond) -> bool {
 
 pub(crate) fn prove_find(ctx: &Ctx<'_>, f: &Find, payload: bool) -> Result<Outcome, DbError> {
     let derived = f.filter.as_ref().is_some_and(reads_derived);
-    // shortcut: a JOIN would prove only its roots; refused until the matches are proved too.
-    let plain = f.kind.is_none() && !derived && f.join.is_none();
+    let plain = f.kind.is_none() && !derived;
     let Some(coll) = f.scope.one().filter(|_| plain) else {
         return Err(DbError::new("EVD-SCOPE", &[]));
     };
     state(ctx)?;
-    let found = super::records::find(ctx, f)?;
-    if found.rows.len() > MAX_PROOF_ROWS {
+    let (found, matched) = super::records::find_matched(ctx, f)?;
+    if found.rows.len() + matched.len() > MAX_PROOF_ROWS {
         return Err(DbError::new(
             "EVD-PROOF-TOO-LARGE",
             &[("limit", MAX_PROOF_ROWS.to_string())],
         ));
     }
-    let ids: Vec<Uuid> = found
-        .rows
-        .iter()
-        .filter_map(|r| {
-            r.get("id")
-                .and_then(Value::as_str)
-                .and_then(crate::id::parse_id)
-        })
-        .collect();
-    let n = ids.len() as u64;
-    let b = if ids.is_empty() {
+    // A JOIN row may project no ID: its roots come from the returned IDs (FR-139).
+    let roots: Vec<Uuid> = if f.join.is_some() {
+        found
+            .ids
+            .iter()
+            .filter_map(|s| crate::id::parse_id(s))
+            .collect()
+    } else {
+        found
+            .rows
+            .iter()
+            .filter_map(|r| {
+                r.get("id")
+                    .and_then(Value::as_str)
+                    .and_then(crate::id::parse_id)
+            })
+            .collect()
+    };
+    let mut items: Vec<(String, Uuid)> =
+        roots.into_iter().map(|id| (coll.to_owned(), id)).collect();
+    for m in matched {
+        if !items.contains(&m) {
+            items.push(m);
+        }
+    }
+    let n = items.len() as u64;
+    let b = if items.is_empty() {
         Value::Null
     } else {
-        prove(ctx, coll, &ids, payload)?
+        prove(ctx, &items, payload)?
     };
     let mut out = found;
     out.extra.insert("evidence".into(), b);

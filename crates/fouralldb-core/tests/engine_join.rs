@@ -357,7 +357,12 @@ fn a_join_reports_its_plan_and_its_errors() {
         db.code("FIND IN orders AS o JOIN nowhere AS c ON o.DOC.x = c.DOC.y"),
         "4QL-COLL-NOT-FOUND"
     );
-    assert_eq!(db.code(&format!("PROVE {JOIN}")), "EVD-SCOPE");
+    // Why: FR-139 is implemented; the proof covers the roots and their matches.
+    assert_eq!(
+        db.run(&format!("PROVE {JOIN}")).counts["proved"],
+        5,
+        "3 orders and 2 customers"
+    );
 }
 
 // @id TEST-INT-join-012 @fr FR-136 @type INTEGRATION

@@ -214,6 +214,8 @@ A `GRAPH` you write must reference `self`, or the statement is refused. Without 
 
 A field or value the secret guard flags (credential names, tokens, keys, card numbers) never becomes a node. With a `GRAPH` part the generated part only complements it: whatever you already linked or labelled is not repeated, and `NO AUTO` after the `GRAPH` text turns it off. The anchor keeps `_graph` (`auto`, `user+auto`, `user`) and `_graph_rules`. A change to the DOC, the note or the `GRAPH` recomputes the generated relations; they are protected from `GRAPH WRITE` (`GRF-FORBIDDEN`), and `REFERS_TO`, `LINKS_TO` and `IN_LANGUAGE` are reserved types.
 
+Names the generated graph and the note graph use are reserved: a `GRAPH` you write cannot set the labels `Record` or `Concept` nor create the relationship types `HAS_BINARY`, `OF_TYPE`, `REFERS_TO`, `LINKS_TO`, `IN_LANGUAGE`, `MENTIONS`, `IS_A`, `RELATED_TO` or `ALIAS_OF` (`4QL-VALUE`); choose another name, such as `ABOUT` or `CITES`.
+
 A `GRAPH` text may be followed by `REQUIRE MATCH` (in `INSERT` and `UPDATE ... GRAPH`): if a `MATCH` in it finds nothing the statement fails with `4QL-GRAPH-REQUIRED` and nothing is stored, instead of storing the record with the `4QL-GRAPH-NO-MATCH` warning.
 
 ## 7. GET
@@ -743,7 +745,7 @@ Every response carries, at every level:
 
 Text and JSON carry the same content (FR-50). Text output follows the language for numbers and dates: `1,234.5` in en-US, `1.234,5` in pt-BR. Integers with fewer than five digits are not grouped (a year reads `1984`, never `1.984`); decimals and larger integers are. JSON always uses neutral forms: JSON numbers (dot as decimal separator) and RFC 3339 timestamps in UTC (FR-62).
 
-Never translated (FR-61): 4QL keywords, error codes, JSON field names, reserved document keys, graph labels and relationship types created by 4alldb (`Record`, `Binary`, `MediaType`, `Entity`, `Domain`, `Language`, `HAS_BINARY`, `OF_TYPE`, `REFERS_TO`, `LINKS_TO`, `IN_LANGUAGE`, `HAS_<FIELD>`).
+Never translated (FR-61): 4QL keywords, error codes, JSON field names, reserved document keys, graph labels and relationship types created by 4alldb (`Record`, `Binary`, `MediaType`, `Entity`, `Domain`, `Language`, `Concept`, `HAS_BINARY`, `OF_TYPE`, `REFERS_TO`, `LINKS_TO`, `IN_LANGUAGE`, `MENTIONS`, `IS_A`, `RELATED_TO`, `ALIAS_OF`, `HAS_<FIELD>`).
 
 A message missing in the selected catalog falls back to en-US and logs a warning; it never fails the statement (FR-63).
 

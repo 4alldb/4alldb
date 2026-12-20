@@ -1,3 +1,21 @@
+## [0.6.2] - 2026-12-20
+### Fixed
+- An English note is tagged `IN_LANGUAGE` again: 0.6.0 dropped "on" from the English function
+  words, so short English notes were left without a language.
+- `4alldb ingest --codebase` no longer fails on documentation sections: they now link to
+  requirements and symbols with `CITES`, since 0.6.0 reserves `MENTIONS` for the note graph. The
+  pipeline version is 2, so the next ingest of an indexed repository rewrites it.
+
+### Documentation
+- The README example used `MENTIONS`, which a user `GRAPH` cannot create since 0.6.0; it now
+  uses `ABOUT`. The 4QL reference lists the labels and relationship types reserved for 4alldb,
+  the note graph's included.
+
+### Tests
+- The elapsed-time shell test counts only statement timings, and the runaway-query test has a
+  5 s limit, so neither fails on a disk whose fsync takes about a second.
+- The enterprise dump test counts the note-graph `MENTIONS` apart from the seeded relationships.
+
 ## [0.6.1] - 2026-12-20
 ### Added
 - `JOIN` between documents of collections of one database, in one statement:
@@ -21,11 +39,6 @@
   `d`, `v`, `g` or `b` is written `DOC.d`.
 
 ### Fixed
-- An English note is tagged `IN_LANGUAGE` again: 0.6.0 dropped "on" from the English function
-  words, so short English notes were left without a language.
-- `4alldb ingest --codebase` no longer fails on documentation sections: they now link to
-  requirements and symbols with `CITES`, since 0.6.0 reserves `MENTIONS` for the note graph. The
-  pipeline version is 2, so the next ingest of an indexed repository rewrites it.
 - Vector index load no longer runs inside the statement: a collection is loaded once, on a
   background thread, shared by every statement that needs it. A statement that times out or is
   cancelled stops waiting but leaves the load running, so the work is never repeated nor

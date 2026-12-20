@@ -50,7 +50,7 @@ Sem banco vetorial externo. Sem banco de grafos separado. Sem cola para object s
 - **Auditoria, compliance e perícia:** log de evidência append-only, checkpoints assinados, provas de registro/busca/ausência verificadas offline e fronteira explícita (evidência prova existência/ausência, não verdade).
 - **Ambientes self-hosted, offline e sensíveis à privacidade:** embeddings só em CPU, sem serviços externos, implantação de nó único sob systemd.
 
-**Quando não usar:** o 4allDB não é um cluster OLTP/OLAP distribuído, substituto direto de PostgreSQL nem um motor de transações multi-statement. A versão 0.6.1 é de nó único, sem replicação/sharding, sem criptografia em repouso e sem transações multi-statement: veja [limites e não-objetivos](docs/guide/operations.md#limits-of-version-1) e [operações](docs/guide/operations.md).
+**Quando não usar:** o 4allDB não é um cluster OLTP/OLAP distribuído, substituto direto de PostgreSQL nem um motor de transações multi-statement. A versão 0.6.2 é de nó único, sem replicação/sharding, sem criptografia em repouso e sem transações multi-statement: veja [limites e não-objetivos](docs/guide/operations.md#limits-of-version-1) e [operações](docs/guide/operations.md).
 
 ## O modelo de registro
 
@@ -103,14 +103,14 @@ INSERT INTO library
     MERGE (a:Author {name: 'Martin Kleppmann'})
     CREATE (self)-[:WRITTEN_BY]->(a)
     MERGE (t:Topic {name: 'data systems'})
-    CREATE (self)-[:MENTIONS]->(t)
+    CREATE (self)-[:ABOUT]->(t)
   $$
   BINARY STREAM 'cover.jpg' COMPRESSION balanced;   -- arquivo opcional
 
 FIND IN library
   WHERE DOC.year >= 2015
     AND NOTE NEAR "reliable scalable data systems" MIN SCORE 0.2
-    AND GRAPH MATCH (self)-[:MENTIONS]->(:Topic {name: 'data systems'})
+    AND GRAPH MATCH (self)-[:ABOUT]->(:Topic {name: 'data systems'})
   RETURN DOC.title, SCORE, BINARY.name
   ORDER BY SCORE DESC
   LIMIT 5;
@@ -238,7 +238,7 @@ Comece no **[hub de documentação](docs/README.md)**: caminhos de leitura por p
 
 ## Estado atual e limites
 
-- **Versão:** 0.6.1 (pré-1.0; formato de armazenamento 3). Interfaces ainda podem evoluir; mudanças disruptivas são documentadas no [CHANGELOG.md](CHANGELOG.md).
+- **Versão:** 0.6.2 (pré-1.0; formato de armazenamento 3). Interfaces ainda podem evoluir; mudanças disruptivas são documentadas no [CHANGELOG.md](CHANGELOG.md).
 - **Implantação:** nó único, Linux x86_64/aarch64 para o serviço; macOS/Windows compilam do código. Sem replicação, sharding, criptografia em repouso, transações multi-statement ou uploads retomáveis nesta versão.
 - **Edição community:** banco `default`, conta `admin` e seus tokens, armazenamento interno de binários, 4QL completa, grafo, descoberta, evidência, API HTTP, backup/restore, export/import. Uma edição avançada com recursos adicionais é distribuída separadamente; veja [NOTICE](NOTICE).
 

@@ -83,7 +83,7 @@ Everything is reachable through **4QL**, one statement language with parameters 
 | Run an agent over HTTP | `POST /v1/query` with `Authorization: Bearer $TOKEN` and `{"text":"…","params":{…}}` | [Agents guide](guide/agents.md), [OpenAPI](spec/http-api.yaml) |
 | Backup/restore/verify | `BACKUP TO '/backups/dir'`; offline `4alldbd restore --from … --data-dir …` | [Operations](guide/operations.md#backup-and-restore) |
 
-## What 4allDB is not (v0.6.1)
+## What 4allDB is not (v0.6.2)
 
 - Not a distributed database: single node, no replication or sharding.
 - Not a multi-statement transaction engine: each statement is atomic, including multi-record `INSERT` and mass writes, but there is no `BEGIN … COMMIT`.

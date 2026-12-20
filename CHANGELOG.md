@@ -1,3 +1,9 @@
+## [Unreleased]
+### Fixed
+- A node a user `GRAPH` creates without any relationship (`MERGE (a:Author {name: 'X'})`) is kept
+  again: since 0.6.0, rebuilding the generated graph deleted every owned node left without
+  relations, including these (0.5.1 kept them). Only a node that loses a generated relation goes.
+
 ## [0.6.2] - 2026-12-20
 ### Fixed
 - An English note is tagged `IN_LANGUAGE` again: 0.6.0 dropped "on" from the English function

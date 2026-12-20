@@ -301,10 +301,12 @@ fn clear(tx: &redb::WriteTransaction, rec: Uuid, anchor: u64) -> Result<(), DbEr
             graph::delete_rel(tx, rid)?;
         }
     }
-    // A node this record created goes with its last relation; one another record still links to
-    // stays (it is shared, FR-20).
+    // A node this record created goes with its last generated relation; one another record still
+    // links to stays (it is shared, FR-20). A node the user's GRAPH created without any relation
+    // was never generated: it stays (FR-19).
+    let lost: HashSet<u64> = touched.iter().copied().collect();
     for nid in nodes {
-        if nid == anchor {
+        if nid == anchor || !lost.contains(&nid) {
             continue;
         }
         let g = KvGraph { kv: tx };

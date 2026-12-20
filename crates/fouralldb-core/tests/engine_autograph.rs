@@ -234,3 +234,29 @@ fn urls_and_the_note_language_become_domain_and_language_nodes() {
         "{g}"
     );
 }
+
+// @id TEST-INT-autograph-orphan @fr FR-19 @fr FR-105 @type INTEGRATION
+#[test]
+fn a_node_the_user_created_without_a_relation_survives_the_generated_graph() {
+    // Why: 0.6.0..0.6.2 deleted every owned node left without relations when the generated part
+    // was rebuilt, including a node the user's GRAPH created on purpose (0.5.1 kept it).
+    let mut db = TestDb::new();
+    db.books();
+    let id = db
+        .run(r#"INSERT INTO books DOC {"title": "Graph", "tags": ["x"]} NOTE 'A note about one thing.' GRAPH "SET self:Book MERGE (a:Author_x {name: 'Herbert'})""#)
+        .ids[0]
+        .clone();
+    let found = |db: &mut TestDb| {
+        db.run("CYPHER $$ MATCH (a:Author_x {name: 'Herbert'}) RETURN a.name $$")
+            .rows
+            .len()
+    };
+    assert_eq!(found(&mut db), 1, "kept on insert");
+    db.run(&format!("UPDATE books ID '{id}' SET DOC.tags = [\"y\"]"));
+    assert_eq!(found(&mut db), 1, "kept when the generated part is rebuilt");
+    db.run("REGENERATE GRAPH ON books");
+    assert_eq!(found(&mut db), 1, "kept by REGENERATE GRAPH");
+    // A generated node that loses its relation still goes: the tag `x` left the document.
+    let g = graph_of(&mut db, &id).to_string();
+    assert!(!g.contains("\"key\":\"x\""), "{g}");
+}

@@ -51,14 +51,22 @@ record_parts    = doc_kw , json_or_param , note_kw , text_or_param ,
                   [ binary_kw , "STREAM" , text_or_param , [ compression ] ] ;
 find            = "FIND" , ( find_in | kind ) , [ "WHERE" , condition ] , [ return_clause ] ,
                   [ "ORDER" , "BY" , order_item , { "," , order_item } ] , [ "SKIP" , int_or_param ] , [ "LIMIT" , int_or_param ] ;
-find_in         = "IN" , scope ;
+find_in         = "IN" , scope , [ joins ] ;
 scope           = "*" | ident_list | pattern ;                  (* FR-66 multi-collection scope *)
 ident_list      = ident , { "," , ident } ;
 pattern         = string | param ;                              (* quoted; '*' wildcard *)
+(* JOIN (FR-133..FR-140, ADR-0050): scope is one collection; at most 4 joins; aliases are not reserved words.
+   WHERE: each AND-conjunct reads one alias; ORDER BY only the root; one row per root record. *)
+joins           = [ "AS" , ident ] , join , { join } ;
+join            = [ "LEFT" ] , "JOIN" , ident , [ "AS" , ident ] , [ "ON" , join_eq , { "AND" , join_eq } ] ,
+                  [ "USING" , ( "FUZZY" | "NEAR" ) , [ "MIN" , "SCORE" , number_or_param ] ] ;
+join_eq         = alias_path , "=" , alias_path ;          (* one side this join, the other the root or one earlier join *)
+alias_path      = ident , "." , ( doc_kw | "META" ) , "." , doc_path ;
+aliased         = ident , "." ;                            (* prefix of doc_cond, note_cond, graph_cond, projection *)
 kind            = "COLLECTIONS" | "BINARIES" | "INDEXES" | "NODES" | "RELATIONSHIPS" | "PASSAGES" | "CHUNKS" ;   (* contextual, not reserved (FR-74) *)
 get             = "GET" , "FROM" , ident , "ID" , text_or_param , [ return_clause ] ;
-update          = "UPDATE" , scope , [ "IF" , "VERSION" , int_or_param ] , update_action , { "," , update_action } , [ "EXPECT" , int_or_param ] , [ "MAX" , int_or_param ] ;
-delete          = "DELETE" , "FROM" , scope , target , [ "EXPECT" , int_or_param ] , [ "MAX" , int_or_param ] ;
+update          = "UPDATE" , scope , [ joins ] , target , [ "IF" , "VERSION" , int_or_param ] , update_action , { "," , update_action } , [ "EXPECT" , int_or_param ] , [ "MAX" , int_or_param ] ;
+delete          = "DELETE" , "FROM" , scope , [ joins ] , target , [ "EXPECT" , int_or_param ] , [ "MAX" , int_or_param ] ;
 graph_write     = "GRAPH" , "WRITE" , text_or_param , [ "EXPECT" , int_or_param ] , [ "MAX" , int_or_param ] , [ "FORCE" ] ;   (* FR-72 *)
 fetch_binary    = "FETCH" , binary_kw , "FROM" , ident , "ID" , text_or_param ,
                   [ "RANGE" , int_or_param , ".." , int_or_param ] , [ "TO" , text_or_param ] ;

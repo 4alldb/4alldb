@@ -279,7 +279,7 @@ fn eval_cond(ctx: &Ctx<'_>, c: &Cond, row: &Map<String, Value>) -> Result<bool, 
             })
         }
         Cond::Exists(p) => !doc::get_path(row, p).is_empty(),
-        Cond::Near { .. } | Cond::GraphMatch { .. } | Cond::IdEq(_) => {
+        Cond::Near { .. } | Cond::GraphMatch { .. } | Cond::IdEq(_) | Cond::Joined { .. } => {
             return Err(DbError::new(
                 "4QL-KIND-COND",
                 &[(

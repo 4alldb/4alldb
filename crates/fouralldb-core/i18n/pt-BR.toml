@@ -471,6 +471,26 @@
 
 
 
+"err.4QL-JOIN-SCOPE" = "JOIN atua sobre uma coleção do database atual."
+"hint.4QL-JOIN-SCOPE" = "Escreva FIND IN <coleção> [AS apelido] JOIN <outra> ON ..."
+"err.4QL-JOIN-ALIAS-RESERVED" = "{name} não pode ser apelido: inicia um caminho ou uma projeção."
+"hint.4QL-JOIN-ALIAS-RESERVED" = "Escolha outro nome com AS, por exemplo AS c1."
+"err.4QL-JOIN-ALIAS-DUP" = "O apelido {name} já é usado neste statement."
+"hint.4QL-JOIN-ALIAS-DUP" = "Dê a cada coleção seu próprio apelido com AS; um self-join precisa de um."
+"err.4QL-JOIN-ON" = "ON compara um campo deste JOIN com um campo da raiz ou de um JOIN anterior."
+"hint.4QL-JOIN-ON" = "Escreva ON a.DOC.campo = b.DOC.campo; FUZZY e NEAR comparam um par."
+"err.4QL-JOIN-WHERE" = "Uma condição do WHERE mistura {name} com outro apelido."
+"hint.4QL-JOIN-WHERE" = "Junte condições de apelidos diferentes com AND, um apelido por condição."
+"err.4QL-JOIN-ORDER" = "ORDER BY ordena os registros da raiz; {name} é um apelido de JOIN."
+"hint.4QL-JOIN-ORDER" = "Ordene por um campo da raiz ou por SCORE."
+"err.4QL-JOIN-LIMIT" = "Um statement tem no máximo {limit} JOINs."
+"err.4QL-JOIN-ON-REQUIRED" = "O JOIN {name} não tem ON."
+"hint.4QL-JOIN-ON-REQUIRED" = "Escreva ON <raiz>.DOC.<campo> = {name}.DOC.<campo>."
+"err.4QL-JOIN-APPROX-WRITE" = "UPDATE e DELETE não podem usar FUZZY nem NEAR (JOIN {name})."
+"hint.4QL-JOIN-APPROX-WRITE" = "Remova o USING: uma escrita segue só casamentos exatos."
+"err.4QL-JOIN-NORMALIZED" = "{count} casamento(s) entre {outer} e {inner} diferem só em caixa, acentos, espaços ou formato de número: {example}."
+"hint.4QL-JOIN-NORMALIZED" = "Serve para uma busca. Para exigir valores idênticos, declare os dois campos em máscaras."
+
 ["summary.kind.collections"]
 one = "1 coleção encontrada."
 other = "{count} coleções encontradas."

@@ -513,7 +513,9 @@ fn reads_derived(c: &Cond) -> bool {
 
 pub(crate) fn prove_find(ctx: &Ctx<'_>, f: &Find, payload: bool) -> Result<Outcome, DbError> {
     let derived = f.filter.as_ref().is_some_and(reads_derived);
-    let Some(coll) = f.scope.one().filter(|_| f.kind.is_none() && !derived) else {
+    // shortcut: a JOIN would prove only its roots; refused until the matches are proved too.
+    let plain = f.kind.is_none() && !derived && f.join.is_none();
+    let Some(coll) = f.scope.one().filter(|_| plain) else {
         return Err(DbError::new("EVD-SCOPE", &[]));
     };
     state(ctx)?;

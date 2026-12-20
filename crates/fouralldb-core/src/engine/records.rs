@@ -16,8 +16,8 @@ use crate::doc::{self, DocPath};
 use crate::fql::NearMode;
 use crate::fql::Scope;
 use crate::fql::{
-    Arg, CmpOp, Cond, Find, OrderKey, Projection, RecordParts, Target, Text, UpdateAction,
-    Verbosity,
+    Arg, CmpOp, Cond, Find, JoinSpec, OrderKey, Projection, RecordParts, Target, Text,
+    UpdateAction, Verbosity,
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -972,7 +972,7 @@ enum Compiled {
     Id(Uuid),
 }
 
-struct Query {
+pub(super) struct Query {
     cond: Option<Compiled>,
     near: Vec<HashMap<Uuid, f32>>,
     plan: Vec<Value>,
@@ -1016,6 +1016,10 @@ fn compile(
         Cond::Contains(p, a) => Compiled::Contains(p.clone(), ctx.bind(a)?),
         Cond::Exists(p) => Compiled::Exists(p.clone()),
         Cond::IdEq(a) => Compiled::Id(parse_id(&ctx.bind_str(a)?)?),
+        // Only a JOIN reads them, after splitting WHERE by alias (FR-135).
+        Cond::Joined { alias, .. } => {
+            return Err(DbError::new("4QL-JOIN-WHERE", &[("name", alias.clone())]));
+        }
         Cond::Near {
             text,
             mode,
@@ -1290,7 +1294,7 @@ fn eval(
     })
 }
 
-fn build_query(
+pub(super) fn build_query(
     ctx: &Ctx<'_>,
     kv: &dyn Kv,
     coll: &str,
@@ -1355,9 +1359,9 @@ fn scan_hint(
 }
 
 /// Records matching a query, with their documents.
-type Hits = Vec<(Uuid, Map<String, Value>)>;
+pub(super) type Hits = Vec<(Uuid, Map<String, Value>)>;
 
-fn matching(ctx: &Ctx<'_>, kv: &dyn Kv, coll: &str, q: &Query) -> Result<Hits, DbError> {
+pub(super) fn matching(ctx: &Ctx<'_>, kv: &dyn Kv, coll: &str, q: &Query) -> Result<Hits, DbError> {
     let ids = match &q.candidates {
         Some(c) => c.clone(),
         None => record_ids(kv, coll)?,
@@ -1404,6 +1408,7 @@ fn proj_name(p: &Projection) -> String {
         Projection::Id => "id".into(),
         Projection::Binary(None) => "BINARY".into(),
         Projection::Binary(Some(f)) => format!("BINARY.{f}"),
+        Projection::Joined(a, p) => format!("{a}.{}", proj_name(p)),
     }
 }
 
@@ -1449,7 +1454,7 @@ fn projection_value(
         Projection::Score => score_json.clone(),
         Projection::Id => json!(id.to_string()),
         Projection::Collection => json!(coll),
-        Projection::Owner => Value::Null,
+        Projection::Owner | Projection::Joined(..) => Value::Null,
         Projection::Binary(None) => d.get("_binary").cloned().unwrap_or(Value::Null),
         Projection::Binary(Some(f)) => d
             .get("_binary")
@@ -1462,7 +1467,7 @@ fn projection_value(
 /// Builds the output row of a record for the verbosity and projections (FR-49).
 /// `RETURN` always projects the requested columns; only without `RETURN` do `full` and
 /// `debug` return every part of the record.
-fn row(
+pub(super) fn row(
     kv: &dyn Kv,
     id: Uuid,
     d: &Map<String, Value>,
@@ -1528,9 +1533,33 @@ pub(crate) fn find(ctx: &Ctx<'_>, f: &Find) -> Result<Outcome, DbError> {
     let coll: &str = colls.first().map(String::as_str).unwrap_or_default();
     collection(&kv, coll)?;
     let started = std::time::Instant::now();
-    let q = build_query(ctx, &kv, coll, f.filter.as_ref())?;
-    let scan_hint = scan_hint(&kv, coll, f.filter.as_ref(), &q)?;
+    let split = f
+        .join
+        .as_ref()
+        .map(|_| super::join::split(f.filter.as_ref()));
+    let filter = match &split {
+        Some(s) => s.root.as_ref(),
+        None => f.filter.as_ref(),
+    };
+    let q = build_query(ctx, &kv, coll, filter)?;
+    let scan_hint = scan_hint(&kv, coll, filter, &q)?;
     let mut hits = matching(ctx, &kv, coll, &q)?;
+    let joined = match (&f.join, &split) {
+        (Some(j), Some(s)) => Some(super::join::run(
+            ctx, &kv, coll, j, &s.sides, &mut hits, false,
+        )?),
+        _ => None,
+    };
+    // The root's own projections; with only joined ones the root shows its ID.
+    let mut ret: Vec<Projection> = f
+        .ret
+        .iter()
+        .filter(|p| !matches!(p, Projection::Joined(..)))
+        .cloned()
+        .collect();
+    if ret.is_empty() && !f.ret.is_empty() {
+        ret.push(Projection::Id);
+    }
     let binary_ref = matches!(&f.filter, Some(c) if cond_binary_ref(c))
         || f.order.iter().any(|(k, _)| {
             matches!(k, OrderKey::Path(p) if p.0.first().map(String::as_str) == Some("binary"))
@@ -1619,17 +1648,19 @@ pub(crate) fn find(ctx: &Ctx<'_>, f: &Find) -> Result<Outcome, DbError> {
             ],
         );
     }
-    out.columns = columns(&f.ret, ctx.verbosity, has_near.into());
+    out.columns = columns(&ret, ctx.verbosity, has_near.into());
+    if let Some(j) = &joined {
+        out.columns.extend(j.columns(&f.ret));
+        for (code, args) in &j.warnings {
+            out.warn(code, args);
+        }
+    }
     for (id, d) in &page {
-        out.rows.push(row(
-            &kv,
-            *id,
-            d,
-            &f.ret,
-            score_of(&q, *id),
-            ctx.verbosity,
-            coll,
-        )?);
+        let mut r = row(&kv, *id, d, &ret, score_of(&q, *id), ctx.verbosity, coll)?;
+        if let Some(j) = &joined {
+            j.extend_row(&kv, *id, &mut r, &f.ret, ctx.verbosity)?;
+        }
+        out.rows.push(r);
         out.ids.push(id.to_string());
     }
     let mut summary = vec![
@@ -1650,8 +1681,9 @@ pub(crate) fn find(ctx: &Ctx<'_>, f: &Find) -> Result<Outcome, DbError> {
     }
     out.summary = Some(super::MsgRef::new("summary.found", &summary));
     if ctx.verbosity == Verbosity::Debug {
-        out.plan =
-            Some(json!({"steps": q.plan, "total_ms": started.elapsed().as_secs_f64() * 1e3}));
+        let mut steps = q.plan;
+        steps.extend(joined.map(|j| j.plan).unwrap_or_default());
+        out.plan = Some(json!({"steps": steps, "total_ms": started.elapsed().as_secs_f64() * 1e3}));
     }
     Ok(out)
 }
@@ -1673,8 +1705,25 @@ pub(crate) fn plan_find(ctx: &Ctx<'_>, f: &Find) -> Result<Value, DbError> {
     }
     let coll: &str = colls.first().map(String::as_str).unwrap_or_default();
     collection(&kv, coll)?;
-    let q = build_query(ctx, &kv, coll, f.filter.as_ref())?;
-    Ok(json!({"collection": coll, "steps": q.plan}))
+    let Some(spec) = &f.join else {
+        let q = build_query(ctx, &kv, coll, f.filter.as_ref())?;
+        return Ok(json!({"collection": coll, "steps": q.plan}));
+    };
+    let split = super::join::split(f.filter.as_ref());
+    let mut steps = build_query(ctx, &kv, coll, split.root.as_ref())?.plan;
+    for j in &spec.joins {
+        collection(&kv, &j.collection)?;
+        let side = build_query(ctx, &kv, &j.collection, split.sides.get(&j.alias))?;
+        steps.extend(side.plan);
+        let mode = match j.using {
+            crate::fql::JoinUsing::Exact => "normalized",
+            crate::fql::JoinUsing::Fuzzy => "fuzzy",
+            crate::fql::JoinUsing::Near => "near",
+        };
+        steps.push(json!({"step": "join", "alias": j.alias, "collection": j.collection, "left": j.left,
+            "on": if j.on.is_empty() { "masks" } else { "explicit" }, "mode": mode, "strategy": "hash_join"}));
+    }
+    Ok(json!({"collection": coll, "steps": steps}))
 }
 
 pub(crate) fn get(
@@ -1718,8 +1767,29 @@ fn select(
     kv: &dyn Kv,
     coll: &str,
     target: &Target,
+    join: Option<&JoinSpec>,
     out: &mut Outcome,
 ) -> Result<Vec<Uuid>, DbError> {
+    if let Some(spec) = join {
+        // FR-138: the roots the joins keep; only they change.
+        let split = super::join::split(match target {
+            Target::Where(c) => Some(c),
+            _ => None,
+        });
+        let id_cond = match target {
+            Target::Id(a) => Some(Cond::IdEq(a.clone())),
+            _ => None,
+        };
+        let q = build_query(ctx, kv, coll, id_cond.as_ref().or(split.root.as_ref()))?;
+        let mut hits = matching(ctx, kv, coll, &q)?;
+        let j = super::join::run(ctx, kv, coll, spec, &split.sides, &mut hits, true)?;
+        for (code, args) in &j.warnings {
+            if !out.warnings.iter().any(|w| w.code == *code) {
+                out.warn(code, args);
+            }
+        }
+        return Ok(hits.into_iter().map(|(id, _)| id).collect());
+    }
     Ok(match target {
         Target::All => record_ids(kv, coll)?,
         Target::Id(a) => {
@@ -1756,12 +1826,15 @@ pub(crate) fn update(
     expect: Option<&Arg>,
     max: Option<&Arg>,
     actions: &[UpdateAction],
+    join: Option<&JoinSpec>,
     mut io: Option<&mut dyn BinaryIo>,
 ) -> Result<Outcome, DbError> {
     let mut out = Outcome::new(ctx.verbosity);
     let rkv = kv::read(&ctx.engine.db)?;
     let colls = resolve_scope(ctx, &rkv, scope)?;
     let multi = scope.is_multi();
+    // A join also selects many records by others: it is bounded and needs EXPECT (FR-138).
+    let gated = multi || join.is_some();
     if multi {
         if !matches!(target, Target::Where(_)) {
             return Err(DbError::new(
@@ -1797,12 +1870,12 @@ pub(crate) fn update(
     let mut sel: Vec<(String, Vec<Uuid>)> = Vec::new();
     let mut matched_total = 0usize;
     for c in &colls {
-        let t = select(ctx, &rkv, c, target, &mut out)?;
+        let t = select(ctx, &rkv, c, target, join, &mut out)?;
         matched_total += t.len();
         sel.push((c.clone(), t));
     }
     drop(rkv);
-    let bound = if multi || max.is_some() {
+    let bound = if gated || max.is_some() {
         max.map(|a| ctx.bind_u64(a))
             .transpose()?
             .unwrap_or(ctx.engine.cfg.max_affected as u64)
@@ -1819,7 +1892,7 @@ pub(crate) fn update(
             ],
         ));
     }
-    if multi && expect.is_none() {
+    if gated && expect.is_none() {
         // FR-67: mass write without EXPECT is a dry run — counts per collection, nothing changes.
         let mut dry = Map::new();
         for (c, t) in &sel {
@@ -1872,7 +1945,7 @@ pub(crate) fn update(
         let mut total2 = 0usize;
         sel.clear();
         for c in &colls {
-            let t = select(ctx, &rkv, c, target, &mut out)?;
+            let t = select(ctx, &rkv, c, target, join, &mut out)?;
             total2 += t.len();
             sel.push((c.clone(), t));
         }
@@ -2116,11 +2189,14 @@ pub(crate) fn delete(
     target: &Target,
     expect: Option<&Arg>,
     max: Option<&Arg>,
+    join: Option<&JoinSpec>,
 ) -> Result<Outcome, DbError> {
     let mut out = Outcome::new(ctx.verbosity);
     let rkv = kv::read(&ctx.engine.db)?;
     let colls = resolve_scope(ctx, &rkv, scope)?;
     let multi = scope.is_multi();
+    // A join also selects many records by others: it is bounded and needs EXPECT (FR-138).
+    let gated = multi || join.is_some();
     if multi && !matches!(target, Target::Where(_)) {
         return Err(DbError::new(
             "4QL-UNSAFE-DELETE",
@@ -2130,12 +2206,12 @@ pub(crate) fn delete(
     let mut sel: Vec<(String, Vec<Uuid>)> = Vec::new();
     let mut matched_total = 0usize;
     for c in &colls {
-        let t = select(ctx, &rkv, c, target, &mut out)?;
+        let t = select(ctx, &rkv, c, target, join, &mut out)?;
         matched_total += t.len();
         sel.push((c.clone(), t));
     }
     drop(rkv);
-    let bound = if multi || max.is_some() {
+    let bound = if gated || max.is_some() {
         max.map(|a| ctx.bind_u64(a))
             .transpose()?
             .unwrap_or(ctx.engine.cfg.max_affected as u64)
@@ -2152,7 +2228,7 @@ pub(crate) fn delete(
             ],
         ));
     }
-    if multi && expect.is_none() {
+    if gated && expect.is_none() {
         // FR-67: mass write without EXPECT is a dry run.
         let mut dry = Map::new();
         for (c, t) in &sel {
@@ -2171,7 +2247,7 @@ pub(crate) fn delete(
         let mut total2 = 0usize;
         sel.clear();
         for c in &colls {
-            let t = select(ctx, &rkv, c, target, &mut out)?;
+            let t = select(ctx, &rkv, c, target, join, &mut out)?;
             total2 += t.len();
             sel.push((c.clone(), t));
         }

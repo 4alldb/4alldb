@@ -86,6 +86,7 @@ fn matching_ids(ctx: &Ctx<'_>, colls: &[String], cond: &Cond) -> Result<HashSet<
             order: Vec::new(),
             skip: None,
             limit: None,
+            join: None,
         };
         out.extend(
             records::find(ctx, &f)?

@@ -847,3 +847,261 @@ fn collections_named_like_an_alias_and_command_names_keep_working() {
     }
     assert!(parse("GRAPH WRITE 'CREATE (n)'").is_ok());
 }
+
+fn find(s: &str) -> Find {
+    match p(s).kind {
+        Stmt::Find(f) => f,
+        other => panic!("not a find: {other:?}"),
+    }
+}
+
+fn on(outer: &str, outer_path: &str, inner_path: &str) -> JoinOn {
+    JoinOn {
+        outer: outer.into(),
+        outer_path: path(outer_path),
+        inner_path: path(inner_path),
+    }
+}
+
+// @id TEST-UNIT-4ql-join-001 @fr FR-133 @fr FR-135 @type UNIT
+#[test]
+fn a_join_names_the_root_the_joined_collection_and_splits_where_and_return_by_alias() {
+    let f = find(
+        "FIND IN orders AS o JOIN customers AS c ON o.DOC.customer = c.DOC.name \
+         WHERE o.DOC.total > 100 AND c.D.city = 'X' RETURN o.DOC.total, c.DOC.name, c, c.ID",
+    );
+    assert_eq!(f.scope, Scope::One("orders".into()));
+    let j = f.join.expect("join");
+    assert_eq!(j.root, "o");
+    assert_eq!(j.joins.len(), 1);
+    let c = &j.joins[0];
+    assert_eq!(
+        (c.left, c.collection.as_str(), c.alias.as_str()),
+        (false, "customers", "c")
+    );
+    assert_eq!(c.on, vec![on("o", "customer", "name")]);
+    assert_eq!((c.using, c.min_score.clone()), (JoinUsing::Exact, None));
+    let Some(Cond::And(parts)) = f.filter else {
+        panic!("{:?}", f.filter);
+    };
+    assert_eq!(
+        parts[0],
+        Cond::Cmp(path("total"), CmpOp::Gt, Arg::Lit(json!(100)))
+    );
+    assert!(
+        matches!(&parts[1], Cond::Joined { alias, cond, .. }
+            if alias == "c" && **cond == Cond::Cmp(path("city"), CmpOp::Eq, Arg::Lit(json!("X")))),
+        "{:?}",
+        parts[1]
+    );
+    let joined = |p: Projection| Projection::Joined("c".into(), Box::new(p));
+    assert_eq!(
+        f.ret,
+        vec![
+            Projection::Path(path("total")),
+            joined(Projection::Path(path("name"))),
+            joined(Projection::Doc),
+            joined(Projection::Id),
+        ]
+    );
+}
+
+// @id TEST-UNIT-4ql-join-002 @fr FR-133 @fr FR-137 @type UNIT
+#[test]
+fn on_sides_are_normalized_aliases_default_to_the_name_and_joins_chain() {
+    let a = find("FIND IN orders AS o JOIN customers AS c ON c.DOC.name = o.DOC.customer");
+    let b = find("FIND IN orders AS o JOIN customers AS c ON o.DOC.customer = c.DOC.name");
+    assert_eq!(a.join, b.join, "the side order of ON does not matter");
+    let f = find(
+        "FIND IN orders LEFT JOIN customers ON orders.DOC.cid = customers.DOC.id \
+         AND orders.DOC.region = customers.DOC.region \
+         JOIN cities AS t ON customers.DOC.city = t.DOC.name USING FUZZY MIN SCORE 0.7",
+    );
+    let j = f.join.expect("join");
+    assert_eq!(j.root, "orders");
+    assert!(j.joins[0].left);
+    assert_eq!(
+        j.joins[0].on,
+        vec![on("orders", "cid", "id"), on("orders", "region", "region")]
+    );
+    assert_eq!(
+        j.joins[1].on,
+        vec![on("customers", "city", "name")],
+        "ON may cite an earlier join"
+    );
+    assert_eq!(j.joins[1].using, JoinUsing::Fuzzy);
+    assert_eq!(j.joins[1].min_score, Some(Arg::Lit(json!(0.7))));
+    assert_eq!(j.joins[0].using, JoinUsing::Exact);
+    let near = find("FIND IN a AS x JOIN b AS y ON x.DOC.t = y.DOC.t USING NEAR");
+    assert_eq!(near.join.expect("join").joins[0].using, JoinUsing::Near);
+    // Without ON the edition may derive it from the masks (FR-140).
+    let auto = find("FIND IN orders AS o JOIN customers AS c");
+    assert!(auto.join.expect("join").joins[0].on.is_empty());
+    // A self-join needs its own alias.
+    let s = find("FIND IN people AS p JOIN people AS boss ON p.DOC.boss = boss.DOC.name");
+    assert_eq!(s.join.expect("join").joins[0].collection, "people");
+}
+
+// @id TEST-UNIT-4ql-join-003 @fr FR-135 @type UNIT
+#[test]
+fn where_groups_one_alias_and_a_root_alias_alone_is_no_join() {
+    let f = find(
+        "FIND IN a AS x JOIN b AS y ON x.DOC.k = y.DOC.k \
+         WHERE (y.DOC.s = 1 OR NOT y.DOC.t EXISTS) AND x.DOC.u = 2 AND y.V NEAR 'q'",
+    );
+    let Some(Cond::And(parts)) = f.filter else {
+        panic!("{:?}", f.filter);
+    };
+    assert!(
+        matches!(&parts[0], Cond::Joined { alias, cond, .. } if alias == "y" && matches!(**cond, Cond::Or(_))),
+        "an OR over one alias becomes one joined condition: {:?}",
+        parts[0]
+    );
+    assert_eq!(
+        parts[1],
+        Cond::Cmp(path("u"), CmpOp::Eq, Arg::Lit(json!(2)))
+    );
+    assert!(matches!(&parts[2], Cond::Joined { cond, .. } if matches!(**cond, Cond::Near { .. })));
+    let f = find("FIND IN a AS x WHERE x.DOC.v = 1 RETURN x.DOC.v ORDER BY x.DOC.v");
+    assert!(f.join.is_none());
+    assert_eq!(
+        f.filter,
+        Some(Cond::Cmp(path("v"), CmpOp::Eq, Arg::Lit(json!(1))))
+    );
+    assert_eq!(f.ret, vec![Projection::Path(path("v"))]);
+    assert!(find("FIND IN a WHERE DOC.v = 1").join.is_none());
+}
+
+// @id TEST-UNIT-4ql-join-004 @fr FR-138 @type UNIT
+#[test]
+fn update_and_delete_take_a_join_and_still_change_only_the_root() {
+    let Stmt::Update {
+        join,
+        target,
+        actions,
+        expect,
+        ..
+    } = p(
+        "UPDATE orders AS o JOIN customers AS c ON o.DOC.cid = c.DOC.id \
+         WHERE c.DOC.active = false SET DOC.blocked = true EXPECT 3",
+    )
+    .kind
+    else {
+        panic!("not an update");
+    };
+    assert_eq!(join.expect("join").joins[0].on, vec![on("o", "cid", "id")]);
+    assert!(matches!(target, Target::Where(Cond::Joined { .. })));
+    assert_eq!(
+        actions,
+        vec![UpdateAction::Set(path("blocked"), Arg::Lit(json!(true)))]
+    );
+    assert_eq!(expect, Some(Arg::Lit(json!(3))));
+    let Stmt::Delete { join, .. } = p(
+        "DELETE FROM orders AS o JOIN c ON o.DOC.cid = c.DOC.id WHERE c.DOC.gone EXISTS EXPECT 1",
+    )
+    .kind
+    else {
+        panic!("not a delete");
+    };
+    assert_eq!(join.expect("join").joins[0].alias, "c");
+    assert!(matches!(
+        p("UPDATE b ALL SET DOC.x = 1").kind,
+        Stmt::Update { join: None, .. }
+    ));
+}
+
+// @id TEST-UNIT-4ql-join-005 @fr FR-133 @fr FR-135 @type UNIT
+#[test]
+fn join_mistakes_have_stable_codes_and_point_at_the_fragment() {
+    let at = |s: &str, frag: &str| {
+        let e = err(s);
+        (
+            e.code.clone(),
+            s[e.offset..e.offset + e.len].to_owned(),
+            frag.to_owned(),
+        )
+    };
+    let cases = [
+        (
+            "FIND IN a, b JOIN c AS z ON a.DOC.x = z.DOC.y",
+            "4QL-JOIN-SCOPE",
+            "JOIN",
+        ),
+        ("FIND IN * JOIN c AS z", "4QL-JOIN-SCOPE", "JOIN"),
+        (
+            "FIND IN a JOIN c AS d ON a.DOC.x = d.DOC.y",
+            "4QL-JOIN-ALIAS-RESERVED",
+            "d",
+        ),
+        (
+            "FIND IN a JOIN b ON a.DOC.x = b.DOC.y",
+            "4QL-JOIN-ALIAS-RESERVED",
+            "b",
+        ),
+        (
+            "FIND IN a AS META JOIN c AS z",
+            "4QL-JOIN-ALIAS-RESERVED",
+            "META",
+        ),
+        (
+            "FIND IN a JOIN a ON a.DOC.x = a.DOC.y",
+            "4QL-JOIN-ALIAS-DUP",
+            "a",
+        ),
+        ("FIND IN a JOIN x.c AS z", "4QL-JOIN-SCOPE", "x.c"),
+        (
+            "FIND IN a JOIN c AS z ON a.DOC.x = q.DOC.y",
+            "4QL-JOIN-ON",
+            "q.DOC.y",
+        ),
+        (
+            "FIND IN a JOIN c AS z ON a.DOC.x = a.DOC.y",
+            "4QL-JOIN-ON",
+            "a.DOC.y",
+        ),
+        (
+            "FIND IN a JOIN c AS z ON DOC.x = z.DOC.y",
+            "4QL-JOIN-ON",
+            "DOC",
+        ),
+        (
+            "FIND IN a JOIN c AS z WHERE a.DOC.x = 1 OR z.DOC.y = 2",
+            "4QL-JOIN-WHERE",
+            "z",
+        ),
+        (
+            "FIND IN a JOIN c AS z WHERE NOT (z.DOC.y = 2 AND DOC.x = 1)",
+            "4QL-JOIN-WHERE",
+            "z",
+        ),
+        (
+            "FIND IN a JOIN c AS z ORDER BY z.DOC.y",
+            "4QL-JOIN-ORDER",
+            "z",
+        ),
+        (
+            "FIND IN a JOIN c AS p ON a.DOC.x = p.DOC.x JOIN c AS q JOIN c AS r JOIN c AS s JOIN c AS t",
+            "4QL-JOIN-LIMIT",
+            "JOIN",
+        ),
+    ];
+    for (s, code, frag) in cases {
+        let (got, at_frag, want) = at(s, frag);
+        assert_eq!(
+            (got.as_str(), at_frag.as_str()),
+            (code, want.as_str()),
+            "{s}"
+        );
+    }
+    // An alias is only one when declared: without a join `z.DOC.y` keeps its old meaning.
+    assert!(find("FIND IN a WHERE z.DOC.y = 1").join.is_none());
+    assert_eq!(
+        err("FIND IN a JOIN c AS z ON a.DOC.x = z.DOC.y AND z.DOC.k = c.DOC.k").code,
+        "4QL-JOIN-ON"
+    );
+    assert_eq!(
+        err("FIND IN a JOIN c AS z ON a.DOC.x = z.DOC.y AND a.DOC.k = z.DOC.k USING FUZZY").code,
+        "4QL-JOIN-ON",
+        "an approximate match compares one value"
+    );
+}

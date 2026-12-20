@@ -256,6 +256,15 @@ pub enum Cond {
     },
     /// `ID = value`.
     IdEq(Arg),
+    /// A condition on the records of one JOIN alias (FR-135); `at` is where the alias is written.
+    Joined {
+        /// The alias.
+        alias: String,
+        /// The condition, as on a record of that collection.
+        cond: Box<Cond>,
+        /// Byte offset of the alias.
+        at: usize,
+    },
 }
 
 /// What a statement selects.
@@ -322,7 +331,62 @@ pub enum Projection {
     Collection,
     /// Owner of a graph element or passage (FR-74).
     Owner,
+    /// A projection of the records matched by one JOIN alias (FR-134).
+    Joined(String, Box<Projection>),
 }
+
+/// How the documents of a JOIN are compared (ADR-0050).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinUsing {
+    /// Equal after normalization, or strictly equal under masks.
+    Exact,
+    /// Similar text (`USING FUZZY`).
+    Fuzzy,
+    /// Similar meaning (`USING NEAR`).
+    Near,
+}
+
+/// One `outer.DOC.path = inner.DOC.path` of an `ON`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JoinOn {
+    /// Alias of the root or of an earlier join.
+    pub outer: String,
+    /// Path in the outer document.
+    pub outer_path: DocPath,
+    /// Path in the joined document.
+    pub inner_path: DocPath,
+}
+
+/// `[LEFT] JOIN collection [AS alias] [ON ...] [USING ...]` (FR-133).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Join {
+    /// `LEFT`: keep the outer record without a match.
+    pub left: bool,
+    /// Joined collection.
+    pub collection: String,
+    /// Its alias (the collection name when `AS` is absent).
+    pub alias: String,
+    /// Equalities; empty when the edition derives them (FR-140).
+    pub on: Vec<JoinOn>,
+    /// Comparison.
+    pub using: JoinUsing,
+    /// `MIN SCORE` of `FUZZY`/`NEAR`.
+    pub min_score: Option<Arg>,
+    /// Byte offset of `JOIN`.
+    pub at: usize,
+}
+
+/// The joins of a statement and the alias of its root collection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JoinSpec {
+    /// Alias of the collection after `IN`/`FROM`/`UPDATE`.
+    pub root: String,
+    /// At most [`MAX_JOINS`].
+    pub joins: Vec<Join>,
+}
+
+/// Joins in one statement.
+pub const MAX_JOINS: usize = 4;
 
 /// ORDER BY keys.
 #[derive(Debug, Clone, PartialEq)]
@@ -386,6 +450,8 @@ pub struct Find {
     pub skip: Option<Arg>,
     /// LIMIT.
     pub limit: Option<Arg>,
+    /// JOIN clauses (FR-133).
+    pub join: Option<Box<JoinSpec>>,
 }
 
 /// UPDATE actions (FR-47).
@@ -512,12 +578,16 @@ pub enum Stmt {
         actions: Vec<UpdateAction>,
         expect: Option<Arg>,
         max: Option<Arg>,
+        /// JOIN clauses that select the root records (FR-138).
+        join: Option<Box<JoinSpec>>,
     },
     Delete {
         scope: Scope,
         target: Target,
         expect: Option<Arg>,
         max: Option<Arg>,
+        /// JOIN clauses that select the root records (FR-138).
+        join: Option<Box<JoinSpec>>,
     },
     /// `GRAPH WRITE $$cypher$$ [EXPECT n] [MAX n] [FORCE]` (FR-72; ADR-0014).
     GraphWrite {

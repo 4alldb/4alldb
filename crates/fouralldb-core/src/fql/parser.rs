@@ -14,11 +14,53 @@ struct P<'s> {
     src: &'s str,
     toks: Vec<Token>,
     pos: usize,
+    /// Alias of the root collection, once declared (FR-133).
+    root: Option<String>,
+    /// Aliases of the joined collections, in order.
+    aliases: Vec<String>,
 }
+
+/// Words an alias cannot be: they start a path or a projection.
+const RESERVED_ALIASES: [&str; 13] = [
+    "D",
+    "V",
+    "G",
+    "B",
+    "DOC",
+    "NOTE",
+    "GRAPH",
+    "BINARY",
+    "META",
+    "ID",
+    "SCORE",
+    "COLLECTION",
+    "OWNER",
+];
+/// What may follow `alias.` in WHERE, ORDER BY and RETURN.
+const AFTER_ALIAS: [&str; 12] = [
+    "DOC",
+    "D",
+    "META",
+    "NOTE",
+    "V",
+    "GRAPH",
+    "G",
+    "BINARY",
+    "B",
+    "ID",
+    "SCORE",
+    "COLLECTION",
+];
 
 pub(crate) fn parse(src: &str) -> R<Statement> {
     let toks = lex(src)?;
-    let mut p = P { src, toks, pos: 0 };
+    let mut p = P {
+        src,
+        toks,
+        pos: 0,
+        root: None,
+        aliases: Vec::new(),
+    };
     if p.done() {
         return Err(err("4QL-SYNTAX-004", "empty statement", 0, 0));
     }
@@ -122,6 +164,236 @@ impl P<'_> {
         }
         yes
     }
+    /// `alias.` before a part word, when `alias` was declared: consumed, with its offset.
+    fn alias_prefix(&mut self) -> Option<(String, usize)> {
+        let Some(Token {
+            tok: Tok::Ident(a),
+            at,
+            ..
+        }) = self.peek()
+        else {
+            return None;
+        };
+        if self.root.as_ref() != Some(a) && !self.aliases.contains(a) {
+            return None;
+        }
+        let dot = matches!(
+            self.toks.get(self.pos + 1),
+            Some(Token {
+                tok: Tok::Sym("."),
+                ..
+            })
+        );
+        let part = matches!(self.toks.get(self.pos + 2), Some(Token { tok: Tok::Ident(w), .. })
+            if AFTER_ALIAS.iter().any(|p| w.eq_ignore_ascii_case(p)));
+        if !(dot && part) {
+            return None;
+        }
+        let found = (a.clone(), *at);
+        self.pos += 2;
+        Some(found)
+    }
+
+    /// A joined alias not followed by `.`: consumed.
+    fn alias_alone(&mut self) -> Option<String> {
+        let Some(Token {
+            tok: Tok::Ident(a), ..
+        }) = self.peek()
+        else {
+            return None;
+        };
+        let next = self.toks.get(self.pos + 1).map(|t| &t.tok);
+        if !self.aliases.contains(a) || next == Some(&Tok::Sym(".")) {
+            return None;
+        }
+        let a = a.clone();
+        self.pos += 1;
+        Some(a)
+    }
+
+    /// An alias name at `at`, refused when reserved or already taken.
+    fn check_alias(&self, name: &str, at: usize, len: usize) -> R<()> {
+        let code = if RESERVED_ALIASES
+            .iter()
+            .any(|r| name.eq_ignore_ascii_case(r))
+        {
+            "4QL-JOIN-ALIAS-RESERVED"
+        } else if self.root.as_deref() == Some(name) || self.aliases.iter().any(|a| a == name) {
+            "4QL-JOIN-ALIAS-DUP"
+        } else {
+            return Ok(());
+        };
+        let mut e = err(code, format!("alias {name}"), at, len);
+        e.args.push(("name".into(), name.to_owned()));
+        Err(e)
+    }
+
+    /// `[AS a] {[LEFT] JOIN c [AS a] [ON ...] [USING ...]}` after the root collection (FR-133).
+    fn joins(&mut self, scope: &Scope) -> R<Option<Box<JoinSpec>>> {
+        let name_at = self.prev().map_or((0, 0), |t| (t.at, t.len));
+        let root = if self.eat_kw("AS") {
+            let at = self.here();
+            Some((self.ident("alias")?, at))
+        } else {
+            None
+        };
+        let joining = self.is_kw("JOIN") || self.is_kw("LEFT");
+        if !joining {
+            if let Some((a, (at, len))) = root {
+                self.check_alias(&a, at, len)?;
+                self.root = Some(a);
+            }
+            return Ok(None);
+        }
+        let Scope::One(name) = scope else {
+            let (at, len) = self.here();
+            return Err(err("4QL-JOIN-SCOPE", "JOIN needs one collection", at, len));
+        };
+        if name.contains('.') {
+            return Err(err(
+                "4QL-JOIN-SCOPE",
+                "JOIN within one database",
+                name_at.0,
+                name.len(),
+            ));
+        }
+        let (root, (at, len)) = root.unwrap_or_else(|| (name.clone(), name_at));
+        self.check_alias(&root, at, len)?;
+        self.root = Some(root.clone());
+        let mut joins = Vec::new();
+        loop {
+            let (start, start_len) = self.here();
+            let left = self.eat_kw("LEFT");
+            if left {
+                self.kw("JOIN")?;
+            } else if !self.eat_kw("JOIN") {
+                break;
+            }
+            if joins.len() == MAX_JOINS {
+                let mut e = err("4QL-JOIN-LIMIT", "too many joins", start, start_len);
+                e.args.push(("limit".into(), MAX_JOINS.to_string()));
+                return Err(e);
+            }
+            let coll_at = self.here().0;
+            let collection = self.coll_name("collection name")?;
+            if collection.contains('.') {
+                return Err(err(
+                    "4QL-JOIN-SCOPE",
+                    "JOIN within one database",
+                    coll_at,
+                    collection.len(),
+                ));
+            }
+            let (alias, (at, len)) = if self.eat_kw("AS") {
+                let at = self.here();
+                (self.ident("alias")?, at)
+            } else {
+                (collection.clone(), (coll_at, collection.len()))
+            };
+            self.check_alias(&alias, at, len)?;
+            self.aliases.push(alias.clone());
+            let mut on = Vec::new();
+            if self.eat_kw("ON") {
+                loop {
+                    let a = self.on_side()?;
+                    self.sym("=")?;
+                    let b = self.on_side()?;
+                    let earlier =
+                        |x: &str| x != alias && (x == root || self.aliases.iter().any(|y| y == x));
+                    let (outer, outer_path, inner_path) = if a.0 == alias && earlier(&b.0) {
+                        (b.0, b.1, a.1)
+                    } else if b.0 == alias && earlier(&a.0) {
+                        (a.0, a.1, b.1)
+                    } else {
+                        let (at, len) = b.2;
+                        return Err(err(
+                            "4QL-JOIN-ON",
+                            "ON compares this join with an earlier one",
+                            at,
+                            len,
+                        ));
+                    };
+                    on.push(JoinOn {
+                        outer,
+                        outer_path,
+                        inner_path,
+                    });
+                    if !self.eat_kw("AND") {
+                        break;
+                    }
+                }
+            }
+            let (using, min_score) = if self.eat_kw("USING") {
+                let using = if self.eat_kw("FUZZY") {
+                    JoinUsing::Fuzzy
+                } else {
+                    self.kw("NEAR")?;
+                    JoinUsing::Near
+                };
+                let min = if self.eat_kw("MIN") {
+                    self.kw("SCORE")?;
+                    Some(self.value()?)
+                } else {
+                    None
+                };
+                (using, min)
+            } else {
+                (JoinUsing::Exact, None)
+            };
+            // One outer per join keeps it a tree; an approximate match compares one value.
+            let mixed = on.iter().any(|o| o.outer != on[0].outer);
+            if mixed || (using != JoinUsing::Exact && on.len() > 1) {
+                let detail = "ON compares one earlier alias; FUZZY and NEAR one value";
+                return Err(err("4QL-JOIN-ON", detail, start, start_len));
+            }
+            joins.push(Join {
+                left,
+                collection,
+                alias,
+                on,
+                using,
+                min_score,
+                at: start,
+            });
+        }
+        Ok(Some(Box::new(JoinSpec { root, joins })))
+    }
+
+    /// `alias.DOC.path` (or `META`) of an `ON`: alias, path and span.
+    fn on_side(&mut self) -> R<(String, DocPath, (usize, usize))> {
+        let (at, len) = self.here();
+        let alias = match self.peek() {
+            Some(Token {
+                tok: Tok::Ident(a), ..
+            }) if !RESERVED_ALIASES.iter().any(|r| a.eq_ignore_ascii_case(r)) => a.clone(),
+            _ => return Err(err("4QL-JOIN-ON", "ON sides are alias.DOC.path", at, len)),
+        };
+        self.pos += 1;
+        self.sym(".")?;
+        let path = if self.eat_kw("META") {
+            self.meta_path()?
+        } else {
+            self.part("DOC")?;
+            self.sym(".")?;
+            self.doc_path()?
+        };
+        let end = self.prev().map_or(at, |t| t.at + t.len);
+        let known = self.root.as_ref() == Some(&alias) || self.aliases.contains(&alias);
+        if !known {
+            return Err(err("4QL-JOIN-ON", "unknown alias", at, end - at));
+        }
+        Ok((alias, path, (at, end - at)))
+    }
+
+    /// `WHERE` with joins: each conjunct is about one alias (FR-135).
+    fn where_cond(&mut self) -> R<Cond> {
+        let c = self.cond()?;
+        if self.aliases.is_empty() {
+            return Ok(c);
+        }
+        group_joined(c)
+    }
+
     /// `DOC`, `NOTE`, `GRAPH` or `BINARY`, or its alias `D`, `V`, `G` or `B` (FR-141).
     fn eat_part(&mut self, long: &str) -> bool {
         let short = match long {
@@ -165,8 +437,13 @@ impl P<'_> {
         } else {
             Scope::All
         };
+        let join = if kind.is_none() {
+            self.joins(&scope)?
+        } else {
+            None
+        };
         let filter = if self.eat_kw("WHERE") {
-            Some(self.cond()?)
+            Some(self.where_cond()?)
         } else {
             None
         };
@@ -175,6 +452,18 @@ impl P<'_> {
         if self.eat_kw("ORDER") {
             self.kw("BY")?;
             loop {
+                if let Some((alias, at)) = self.alias_prefix()
+                    && self.root.as_ref() != Some(&alias)
+                {
+                    let mut e = err(
+                        "4QL-JOIN-ORDER",
+                        "ORDER BY only by the root",
+                        at,
+                        alias.len(),
+                    );
+                    e.args.push(("name".into(), alias));
+                    return Err(e);
+                }
                 let key = if self.eat_kw("SCORE") {
                     OrderKey::Score
                 } else if self.eat_kw("ID") {
@@ -212,6 +501,7 @@ impl P<'_> {
             order,
             skip,
             limit,
+            join,
         })
     }
 
@@ -523,6 +813,7 @@ impl P<'_> {
         }
         if self.eat_kw("UPDATE") {
             let scope = self.scope("collection name")?;
+            let join = self.joins(&scope)?;
             let target = self.target("4QL-UNSAFE-UPDATE", scope.one().unwrap_or_default())?;
             let if_version = if self.eat_kw("IF") {
                 self.kw("VERSION")?;
@@ -551,11 +842,13 @@ impl P<'_> {
                 actions,
                 expect,
                 max,
+                join,
             });
         }
         if self.eat_kw("DELETE") {
             self.kw("FROM")?;
             let scope = self.scope("collection name")?;
+            let join = self.joins(&scope)?;
             let target = self.target("4QL-UNSAFE-DELETE", scope.one().unwrap_or_default())?;
             let expect = if self.eat_kw("EXPECT") {
                 Some(self.int_arg()?)
@@ -572,6 +865,7 @@ impl P<'_> {
                 target,
                 expect,
                 max,
+                join,
             });
         }
         if self.eat_kw("GRAPH") {
@@ -1261,7 +1555,28 @@ impl P<'_> {
             return Ok(v);
         }
         loop {
-            v.push(if self.eat_part("DOC") {
+            let (alias, p) = if let Some((a, _)) = self.alias_prefix() {
+                (Some(a), self.projection()?)
+            } else if let Some(a) = self.alias_alone() {
+                // A joined alias alone: the documents of its records.
+                (Some(a), Projection::Doc)
+            } else {
+                (None, self.projection()?)
+            };
+            v.push(match alias {
+                Some(a) if self.root.as_ref() != Some(&a) => Projection::Joined(a, Box::new(p)),
+                _ => p,
+            });
+            if !self.eat_sym(",") {
+                return Ok(v);
+            }
+        }
+    }
+
+    /// One `RETURN` item.
+    fn projection(&mut self) -> R<Projection> {
+        Ok({
+            if self.eat_part("DOC") {
                 if self.eat_sym(".") {
                     Projection::Path(self.doc_path()?)
                 } else {
@@ -1300,11 +1615,8 @@ impl P<'_> {
             } else {
                 return self
                     .fail("DOC, DOC.field, META.field, NOTE, GRAPH, SCORE, ID, COLLECTION, OWNER or BINARY");
-            });
-            if !self.eat_sym(",") {
-                return Ok(v);
             }
-        }
+        })
     }
 
     /// Contextual word after `FIND` (FR-74): `COLLECTIONS | BINARIES | INDEXES |`
@@ -1379,7 +1691,7 @@ impl P<'_> {
             return Ok(Target::Id(self.text_arg()?));
         }
         if self.eat_kw("WHERE") {
-            return Ok(Target::Where(self.cond()?));
+            return Ok(Target::Where(self.where_cond()?));
         }
         if self.eat_kw("ALL") {
             return Ok(Target::All);
@@ -1508,6 +1820,18 @@ impl P<'_> {
     }
 
     fn atom_cond(&mut self) -> R<Cond> {
+        if let Some((alias, at)) = self.alias_prefix() {
+            let cond = self.atom_cond()?;
+            return Ok(if self.root.as_ref() == Some(&alias) {
+                cond
+            } else {
+                Cond::Joined {
+                    alias,
+                    cond: Box::new(cond),
+                    at,
+                }
+            });
+        }
         if self.eat_sym("(") {
             let c = self.cond()?;
             self.sym(")")?;
@@ -1682,4 +2006,74 @@ fn json_end(src: &str, start: usize) -> usize {
         i += 1;
     }
     b.len()
+}
+
+/// Conjuncts of nested `AND`s.
+fn conjuncts(c: Cond, out: &mut Vec<Cond>) {
+    match c {
+        Cond::And(v) => v.into_iter().for_each(|x| conjuncts(x, out)),
+        other => out.push(other),
+    }
+}
+
+/// The aliases a condition reads (`None` = the root), with the offset of each joined one.
+fn leaves(c: &Cond, out: &mut Vec<(Option<String>, usize)>) {
+    match c {
+        Cond::Or(v) | Cond::And(v) => v.iter().for_each(|x| leaves(x, out)),
+        Cond::Not(x) => leaves(x, out),
+        Cond::Joined { alias, at, .. } => out.push((Some(alias.clone()), *at)),
+        _ => out.push((None, 0)),
+    }
+}
+
+/// The condition with its joined markers removed (all of one alias).
+fn strip(c: Cond) -> Cond {
+    match c {
+        Cond::Or(v) => Cond::Or(v.into_iter().map(strip).collect()),
+        Cond::And(v) => Cond::And(v.into_iter().map(strip).collect()),
+        Cond::Not(x) => Cond::Not(Box::new(strip(*x))),
+        Cond::Joined { cond, .. } => strip(*cond),
+        other => other,
+    }
+}
+
+/// Groups each conjunct under the one alias it reads; a conjunct mixing aliases is an error.
+fn group_joined(c: Cond) -> R<Cond> {
+    let mut flat = Vec::new();
+    conjuncts(c, &mut flat);
+    let mut out = Vec::with_capacity(flat.len());
+    for part in flat {
+        let mut found = Vec::new();
+        leaves(&part, &mut found);
+        let Some((Some(alias), at)) = found.iter().find(|(a, _)| a.is_some()).cloned() else {
+            out.push(part);
+            continue;
+        };
+        if found
+            .iter()
+            .any(|(a, _)| a.as_deref() != Some(alias.as_str()))
+        {
+            let mut e = err(
+                "4QL-JOIN-WHERE",
+                "a condition mixes aliases",
+                at,
+                alias.len(),
+            );
+            e.args.push(("name".into(), alias));
+            return Err(e);
+        }
+        out.push(match part {
+            j @ Cond::Joined { .. } => j,
+            other => Cond::Joined {
+                alias,
+                cond: Box::new(strip(other)),
+                at,
+            },
+        });
+    }
+    Ok(if out.len() == 1 {
+        out.remove(0)
+    } else {
+        Cond::And(out)
+    })
 }

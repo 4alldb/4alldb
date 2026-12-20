@@ -14,6 +14,7 @@ mod features;
 mod group_commit;
 mod guard;
 mod host;
+mod join;
 pub(crate) mod kg;
 mod layered;
 pub use admin::{
@@ -787,6 +788,7 @@ impl Engine {
                 expect,
                 max,
                 actions,
+                join,
             } => durable(
                 ctx,
                 records::update(
@@ -797,6 +799,7 @@ impl Engine {
                     expect.as_ref(),
                     max.as_ref(),
                     actions,
+                    join.as_deref(),
                     io,
                 ),
             ),
@@ -805,9 +808,17 @@ impl Engine {
                 target,
                 expect,
                 max,
+                join,
             } => durable(
                 ctx,
-                records::delete(ctx, scope, target, expect.as_ref(), max.as_ref()),
+                records::delete(
+                    ctx,
+                    scope,
+                    target,
+                    expect.as_ref(),
+                    max.as_ref(),
+                    join.as_deref(),
+                ),
             ),
 
             Stmt::GraphWrite {

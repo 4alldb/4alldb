@@ -460,6 +460,26 @@
 
 
 
+"err.4QL-JOIN-SCOPE" = "JOIN works on one collection of the current database."
+"hint.4QL-JOIN-SCOPE" = "Write FIND IN <collection> [AS alias] JOIN <other> ON ..."
+"err.4QL-JOIN-ALIAS-RESERVED" = "{name} cannot be an alias: it starts a path or a projection."
+"hint.4QL-JOIN-ALIAS-RESERVED" = "Choose another name with AS, for example AS c1."
+"err.4QL-JOIN-ALIAS-DUP" = "The alias {name} is already used in this statement."
+"hint.4QL-JOIN-ALIAS-DUP" = "Give each collection its own alias with AS; a self-join needs one."
+"err.4QL-JOIN-ON" = "ON compares a field of this join with a field of the root or of one earlier join."
+"hint.4QL-JOIN-ON" = "Write ON a.DOC.field = b.DOC.field; FUZZY and NEAR compare one pair."
+"err.4QL-JOIN-WHERE" = "A WHERE condition mixes {name} with another alias."
+"hint.4QL-JOIN-WHERE" = "Combine conditions on different aliases with AND, one alias per condition."
+"err.4QL-JOIN-ORDER" = "ORDER BY sorts the root records; {name} is a joined alias."
+"hint.4QL-JOIN-ORDER" = "Order by a field of the root, or by SCORE."
+"err.4QL-JOIN-LIMIT" = "A statement has at most {limit} JOINs."
+"err.4QL-JOIN-ON-REQUIRED" = "JOIN {name} has no ON."
+"hint.4QL-JOIN-ON-REQUIRED" = "Write ON <root>.DOC.<field> = {name}.DOC.<field>."
+"err.4QL-JOIN-APPROX-WRITE" = "UPDATE and DELETE cannot use FUZZY or NEAR (JOIN {name})."
+"hint.4QL-JOIN-APPROX-WRITE" = "Remove USING: a write follows exact matches only."
+"err.4QL-JOIN-NORMALIZED" = "{count} match(es) between {outer} and {inner} differ only in case, accents, spacing or number format: {example}."
+"hint.4QL-JOIN-NORMALIZED" = "Fine for a search. To require identical values, declare both fields in masks."
+
 ["summary.kind.collections"]
 one = "Found 1 collection."
 other = "Found {count} collections."

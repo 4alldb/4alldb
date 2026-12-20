@@ -1,5 +1,13 @@
 ## [Unreleased]
 ### Added
+- `JOIN` between documents of collections of one database, in one statement:
+  `FIND IN orders AS o [LEFT] JOIN customers AS c ON o.DOC.customer = c.DOC.name WHERE c.DOC.active = true`.
+  One row per root record, with the matched records of each alias nested under it; `count`,
+  `LIMIT` and `EXPECT` count roots. Without masks values match ignoring case, accents, spacing
+  and number-as-text (`"10"` = 10, `"007"` ≠ 7); `USING FUZZY` (trigrams) and `USING NEAR`
+  (embedding) match approximately, with a score. `UPDATE`/`DELETE` take a JOIN to select the
+  root records: a dry run without `EXPECT`, never approximate. `4QL-JOIN-NORMALIZED` warns when
+  a match relied on normalization. Up to 4 joins; `PROVE FIND` with a JOIN is not yet supported.
 - `D`, `V`, `G` and `B` stand for `DOC`, `NOTE`, `GRAPH` and `BINARY` wherever a statement names a
   part of a record: `INSERT ... D {...} V '...'`, `RETURN D, D.title, V.passages`,
   `WHERE D.year < 1970 AND V NEAR '...' AND G MATCH (...) AND B.size > 0`, `SET D.x = 1`,

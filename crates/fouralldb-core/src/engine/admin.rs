@@ -759,10 +759,16 @@ pub(crate) fn explain(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
             json!({"collection": c, "steps": [{"step": "id_lookup", "est_rows": 1, "est_cost": 1}]})
         }
         Stmt::Update {
-            scope: c, target, ..
+            scope: c,
+            target,
+            join,
+            ..
         }
         | Stmt::Delete {
-            scope: c, target, ..
+            scope: c,
+            target,
+            join,
+            ..
         } => match target {
             crate::fql::Target::Where(cond) => {
                 let f = crate::fql::Find {
@@ -773,6 +779,7 @@ pub(crate) fn explain(ctx: &Ctx<'_>, s: &Stmt) -> Result<Outcome, DbError> {
                     order: Vec::new(),
                     skip: None,
                     limit: None,
+                    join: join.clone(),
                 };
                 records::plan_find(ctx, &f)?
             }

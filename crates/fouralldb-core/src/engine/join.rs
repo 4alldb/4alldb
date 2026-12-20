@@ -5,11 +5,12 @@
 //! matched. One row per root: no cartesian product, so counts, LIMIT, EXPECT and proofs keep
 //! their meaning.
 
+use super::JoinSchema;
 use super::kv::Kv;
 use super::records::{self, Hits};
 use super::{Ctx, DbError};
 use crate::doc;
-use crate::fql::{Cond, JoinSpec, JoinUsing, Projection, Verbosity};
+use crate::fql::{Cond, JoinOn, JoinSpec, JoinUsing, Projection, Verbosity};
 use crate::id::Uuid;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -20,6 +21,8 @@ const MAX_KEYS: usize = 64;
 /// Value pairs `USING NEAR` may compare.
 const MAX_NEAR_PAIRS: usize = 1_000_000;
 const FUZZY_MIN: f32 = 0.6;
+/// Joined records read to tell why a strict JOIN missed (`4QL-JOIN-STRICT-MISS`).
+const MISS_SCAN: usize = 10_000;
 const NEAR_MIN: f32 = 0.75;
 
 /// The WHERE of a joined statement, split by alias.
@@ -153,6 +156,34 @@ fn keys(d: &Map<String, Value>, paths: &[&doc::DocPath]) -> Vec<Vec<String>> {
     out
 }
 
+/// How the key of a document is made: normalized (FR-136) or strict, by the masks (FR-140).
+#[derive(Clone, Copy)]
+enum Keys<'a> {
+    Normalized,
+    Strict(&'a dyn JoinSchema),
+}
+
+impl Keys<'_> {
+    fn of(self, coll: &str, d: &Map<String, Value>, paths: &[&doc::DocPath]) -> Vec<Vec<String>> {
+        match self {
+            Keys::Normalized => keys(d, paths),
+            Keys::Strict(s) => {
+                let p: Vec<String> = paths.iter().map(|p| p.as_string()).collect();
+                s.key(coll, &p, d)
+                    .map(|k| vec![vec![k]])
+                    .unwrap_or_default()
+            }
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Keys::Normalized => "normalized",
+            Keys::Strict(_) => "strict",
+        }
+    }
+}
+
 /// Raw text of the first value of each path, for the `4QL-JOIN-NORMALIZED` check.
 fn raw(d: &Map<String, Value>, paths: &[&doc::DocPath]) -> Vec<String> {
     paths
@@ -192,12 +223,18 @@ fn cancelled(ctx: &Ctx<'_>) -> Result<(), DbError> {
 }
 
 /// Key index of every record of `coll`.
-fn build_index(ctx: &Ctx<'_>, docs: &Hits, paths: &[&doc::DocPath]) -> Result<KeyIndex, DbError> {
+fn build_index(
+    ctx: &Ctx<'_>,
+    how: Keys<'_>,
+    coll: &str,
+    docs: &Hits,
+    paths: &[&doc::DocPath],
+) -> Result<KeyIndex, DbError> {
     let mut ix: KeyIndex = HashMap::new();
     for (id, d) in docs {
         cancelled(ctx)?;
         let r = raw(d, paths);
-        for k in keys(d, paths) {
+        for k in how.of(coll, d, paths) {
             let e = ix.entry(k).or_default();
             e.0.push(*id);
             e.1.insert(r.clone());
@@ -210,14 +247,14 @@ fn build_index(ctx: &Ctx<'_>, docs: &Hits, paths: &[&doc::DocPath]) -> Result<Ke
 fn index_for(
     ctx: &Ctx<'_>,
     kv: &dyn Kv,
+    how: Keys<'_>,
     coll: &str,
     paths: &[&doc::DocPath],
     generation: u64,
 ) -> Result<(Arc<KeyIndex>, bool), DbError> {
-    let key = (
-        coll.to_owned(),
-        paths.iter().map(|p| p.as_string()).collect(),
-    );
+    let mut parts: Vec<String> = paths.iter().map(|p| p.as_string()).collect();
+    parts.push(how.name().to_owned());
+    let key = (coll.to_owned(), parts);
     let lock = || {
         ctx.engine
             .join_cache
@@ -230,7 +267,7 @@ fn index_for(
         return Ok((ix.clone(), true));
     }
     let all = candidates(ctx, kv, coll, None)?;
-    let ix = Arc::new(build_index(ctx, &all, paths)?);
+    let ix = Arc::new(build_index(ctx, how, coll, &all, paths)?);
     let mut c = lock();
     if c.len() >= MAX_CACHED {
         c.clear();
@@ -284,6 +321,7 @@ pub(crate) fn run(
     // Per join: outer record → its matches.
     let mut links: Vec<HashMap<Uuid, Vec<Match>>> = Vec::new();
     let mut parents: Vec<usize> = Vec::new();
+    let schema = ctx.engine.join_schema(kv)?;
     let index_of = |alias: &str, joins: &[(String, String)]| {
         joins
             .iter()
@@ -293,26 +331,59 @@ pub(crate) fn run(
     for j in &spec.joins {
         let started = std::time::Instant::now();
         records::collection(kv, &j.collection)?;
-        if j.on.is_empty() {
-            return Err(DbError::new(
-                "4QL-JOIN-ON-REQUIRED",
-                &[("name", j.alias.clone())],
-            ));
-        }
-        if write && j.using != JoinUsing::Exact {
+        let earlier: Vec<(String, String)> =
+            std::iter::once((spec.root.clone(), root_coll.to_owned()))
+                .chain(out.joins.iter().cloned())
+                .collect();
+        let (on, from_masks) = match (&schema, j.on.is_empty()) {
+            (_, false) => (j.on.clone(), false),
+            (Some(s), true) => (
+                declared_on(s.as_ref(), &earlier, &j.alias, &j.collection)?,
+                true,
+            ),
+            (None, true) => {
+                return Err(DbError::new(
+                    "4QL-JOIN-ON-REQUIRED",
+                    &[("name", j.alias.clone())],
+                ));
+            }
+        };
+        let outer_alias = on[0].outer.clone();
+        let outer_coll_name = earlier
+            .iter()
+            .find(|(a, _)| *a == outer_alias)
+            .map(|(_, c)| c.clone())
+            .unwrap_or_default();
+        // Strict when the masks define the relation or declare both fields of every pair.
+        let strict = schema.as_deref().filter(|s| {
+            from_masks
+                || on.iter().all(|o| {
+                    s.declared(&outer_coll_name, &o.outer_path.as_string())
+                        && s.declared(&j.collection, &o.inner_path.as_string())
+                })
+        });
+        let using = match (strict, j.using) {
+            (Some(_), JoinUsing::Fuzzy | JoinUsing::Near) => {
+                out.warnings
+                    .push(("4QL-JOIN-STRICT", vec![("name", j.alias.clone())]));
+                JoinUsing::Exact
+            }
+            (_, u) => u,
+        };
+        if write && using != JoinUsing::Exact {
             return Err(DbError::new(
                 "4QL-JOIN-APPROX-WRITE",
                 &[("name", j.alias.clone())],
             ));
         }
-        let outer_alias = j.on[0].outer.clone();
+        let how = strict.map_or(Keys::Normalized, Keys::Strict);
         let side = sides.get(&j.alias);
-        let inner_paths: Vec<&doc::DocPath> = j.on.iter().map(|o| &o.inner_path).collect();
+        let inner_paths: Vec<&doc::DocPath> = on.iter().map(|o| &o.inner_path).collect();
         // Exact matches probe a cached index of the whole collection; the side's own conditions
         // are then read only on the records that matched.
-        let cached = match (j.using, generation) {
+        let cached = match (using, generation) {
             (JoinUsing::Exact, Some(g)) => {
-                Some(index_for(ctx, kv, &j.collection, &inner_paths, g)?)
+                Some(index_for(ctx, kv, how, &j.collection, &inner_paths, g)?)
             }
             _ => None,
         };
@@ -321,21 +392,22 @@ pub(crate) fn run(
             None => candidates(ctx, kv, &j.collection, side)?,
         };
         let reused = cached.as_ref().is_some_and(|c| c.1);
+        // A later join reads this alias as its outer side, or may, when its ON comes from masks.
         let later_outer = spec
             .joins
             .iter()
-            .any(|k| k.on.iter().any(|o| o.outer == j.alias));
-        let outer_paths: Vec<&doc::DocPath> = j.on.iter().map(|o| &o.outer_path).collect();
+            .any(|k| k.on.is_empty() || k.on.iter().any(|o| o.outer == j.alias));
+        let outer_paths: Vec<&doc::DocPath> = on.iter().map(|o| &o.outer_path).collect();
         let (outer_coll, outer_docs) = docs
             .get(&outer_alias)
             .ok_or_else(|| DbError::new("4QL-JOIN-ON", &[("name", outer_alias.clone())]))?;
         let mut link: HashMap<Uuid, Vec<Match>> = HashMap::new();
-        let mode = match j.using {
+        let mode = match using {
             JoinUsing::Exact => {
                 // Hash join: key → inner records, and the raw texts behind each key.
                 let ix = match &cached {
                     Some((ix, _)) => ix.clone(),
-                    None => Arc::new(build_index(ctx, &inner, &inner_paths)?),
+                    None => Arc::new(build_index(ctx, how, &j.collection, &inner, &inner_paths)?),
                 };
                 // Outer records whose match needed normalization, and the inner ids of that key.
                 let mut normalized: Vec<(Vec<Uuid>, (String, String))> = Vec::new();
@@ -343,7 +415,7 @@ pub(crate) fn run(
                     cancelled(ctx)?;
                     let r = raw(od, &outer_paths);
                     let mut found: Vec<Match> = Vec::new();
-                    for k in keys(od, &outer_paths) {
+                    for k in how.of(outer_coll, od, &outer_paths) {
                         if let Some((ids, raws)) = ix.get(&k) {
                             found.extend(ids.iter().map(|i| (*i, None)));
                             if !raws.contains(&r) {
@@ -372,6 +444,33 @@ pub(crate) fn run(
                         normalized.retain(|(ids, _)| ids.iter().any(|i| keep.contains(i)));
                     }
                 }
+                if strict.is_some() {
+                    // Raw texts differ under masks only by what the type allows (`1.0` = `1`).
+                    normalized.clear();
+                    let missed: Vec<&Map<String, Value>> = outer_docs
+                        .iter()
+                        .filter(|(id, _)| !link.contains_key(*id))
+                        .map(|(_, d)| d)
+                        .collect();
+                    if let Some(w) =
+                        strict_miss(ctx, kv, &j.collection, &missed, &outer_paths, &inner_paths)?
+                    {
+                        let (op, ip) = (outer_paths[0].as_string(), inner_paths[0].as_string());
+                        let (count, checked, total, (a, b)) = w;
+                        let ex = example(kv, [(outer_coll, &op, &a), (&j.collection, &ip, &b)])?;
+                        out.warnings.push((
+                            "4QL-JOIN-STRICT-MISS",
+                            vec![
+                                ("count", count.to_string()),
+                                ("outer", format!("{outer_alias}.{op}")),
+                                ("inner", format!("{}.{ip}", j.alias)),
+                                ("checked", checked.to_string()),
+                                ("total", total.to_string()),
+                                ("example", ex),
+                            ],
+                        ));
+                    }
+                }
                 let differ = normalized.len();
                 if let Some((_, (a, b))) = normalized.into_iter().next() {
                     let (op, ip) = (outer_paths[0].as_string(), inner_paths[0].as_string());
@@ -386,7 +485,7 @@ pub(crate) fn run(
                         ],
                     ));
                 }
-                "normalized"
+                how.name()
             }
             JoinUsing::Fuzzy | JoinUsing::Near => {
                 let min = match &j.min_score {
@@ -396,7 +495,7 @@ pub(crate) fn run(
                             &[("detail", "MIN SCORE must be a number".into())],
                         )
                     })? as f32,
-                    None if j.using == JoinUsing::Fuzzy => FUZZY_MIN,
+                    None if using == JoinUsing::Fuzzy => FUZZY_MIN,
                     None => NEAR_MIN,
                 };
                 let text = |v: &str| v.split_once(':').map_or(v, |(_, t)| t).to_owned();
@@ -408,7 +507,7 @@ pub(crate) fn run(
                     }
                 }
                 let texts: Vec<&String> = holders.keys().collect();
-                let score_pairs: Scorer<'_> = if j.using == JoinUsing::Fuzzy {
+                let score_pairs: Scorer<'_> = if using == JoinUsing::Fuzzy {
                     let grams: Vec<HashSet<String>> = texts.iter().map(|t| trigrams(t)).collect();
                     let mut inv: HashMap<&str, Vec<usize>> = HashMap::new();
                     for (i, g) in grams.iter().enumerate() {
@@ -478,7 +577,7 @@ pub(crate) fn run(
                         link.insert(*oid, v);
                     }
                 }
-                if j.using == JoinUsing::Fuzzy {
+                if using == JoinUsing::Fuzzy {
                     "fuzzy"
                 } else {
                     "near"
@@ -490,7 +589,7 @@ pub(crate) fn run(
             "alias": j.alias,
             "collection": j.collection,
             "left": j.left,
-            "on": "explicit",
+            "on": if from_masks { "masks" } else { "explicit" },
             "mode": mode,
             "strategy": "hash_join",
             "index": if reused { "cached" } else if cached.is_some() { "built" } else { "statement" },
@@ -564,6 +663,103 @@ pub(crate) fn run(
         true
     });
     Ok(out)
+}
+
+/// The ON pairs the masks declare between this join and the root or an earlier join (FR-140):
+/// exactly one relation, else `4QL-JOIN-ON-REQUIRED` or `4QL-JOIN-AMBIGUOUS`.
+fn declared_on(
+    s: &dyn JoinSchema,
+    earlier: &[(String, String)],
+    alias: &str,
+    coll: &str,
+) -> Result<Vec<JoinOn>, DbError> {
+    let mut options: Vec<Vec<JoinOn>> = Vec::new();
+    for (outer, outer_coll) in earlier {
+        for pairs in s.references(outer_coll, coll) {
+            let on: Option<Vec<JoinOn>> = pairs
+                .iter()
+                .map(|(o, i)| {
+                    Some(JoinOn {
+                        outer: outer.clone(),
+                        outer_path: doc::DocPath::parse(o).ok()?,
+                        inner_path: doc::DocPath::parse(i).ok()?,
+                    })
+                })
+                .collect();
+            options.extend(on);
+        }
+    }
+    match options.len() {
+        1 => Ok(options.remove(0)),
+        0 => Err(DbError::new(
+            "4QL-JOIN-ON-REQUIRED",
+            &[("name", alias.to_owned())],
+        )),
+        _ => {
+            let list: Vec<String> = options
+                .iter()
+                .map(|on| {
+                    on.iter()
+                        .map(|o| {
+                            format!(
+                                "{}.DOC.{} = {alias}.DOC.{}",
+                                o.outer,
+                                o.outer_path.as_string(),
+                                o.inner_path.as_string()
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" AND ")
+                })
+                .collect();
+            Err(DbError::new(
+                "4QL-JOIN-AMBIGUOUS",
+                &[("name", alias.to_owned()), ("options", list.join("; "))],
+            ))
+        }
+    }
+}
+
+/// Outer records a strict JOIN left without a match that a normalized one would have matched,
+/// over at most [`MISS_SCAN`] joined records: (count, checked, total, example).
+type Miss = (usize, usize, u64, (String, String));
+
+fn strict_miss(
+    ctx: &Ctx<'_>,
+    kv: &dyn Kv,
+    coll: &str,
+    missed: &[&Map<String, Value>],
+    outer_paths: &[&doc::DocPath],
+    inner_paths: &[&doc::DocPath],
+) -> Result<Option<Miss>, DbError> {
+    if missed.is_empty() {
+        return Ok(None);
+    }
+    let ids = records::record_ids_limit(kv, coll, MISS_SCAN)?;
+    let mut sample = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(d) = records::load_doc(kv, coll, id)? {
+            sample.push((id, d));
+        }
+    }
+    let ix = build_index(ctx, Keys::Normalized, coll, &sample, inner_paths)?;
+    let (mut count, mut example) = (0, None);
+    for d in missed {
+        cancelled(ctx)?;
+        let hit = keys(d, outer_paths).into_iter().find_map(|k| ix.get(&k));
+        if let Some((_, raws)) = hit {
+            count += 1;
+            if example.is_none() {
+                let other = raws.iter().next().cloned().unwrap_or_default();
+                example = Some((raw(d, outer_paths).join(", "), other.join(", ")));
+            }
+        }
+    }
+    let total = records::collection(kv, coll)?
+        .get("records")
+        .and_then(Value::as_u64)
+        .unwrap_or(sample.len() as u64);
+    Ok(example.map(|e| (count, sample.len(), total, e)))
 }
 
 fn cosine(a: &[f32], b: &[f32]) -> f32 {

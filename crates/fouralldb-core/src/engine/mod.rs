@@ -23,9 +23,9 @@ pub use admin::{
 };
 pub use derive::DeriveMode;
 pub use evidence::EvidenceMode;
-pub use ext::{ChunkRow, ExtDocs, ExtRows, ExtTable, ExtTx};
+pub use ext::{ChunkRow, ExtDocs, ExtRows, ExtTable, ExtTx, ExtView};
 pub use features::{EXTERNAL_BINARIES, MASKS};
-pub use guard::{Change, WriteGuard};
+pub use guard::{Change, JoinSchema, WriteGuard};
 pub use host::{DEFAULT_DATABASE, Host, SingleDatabase};
 pub(crate) mod find_kinds;
 pub(crate) mod graph;

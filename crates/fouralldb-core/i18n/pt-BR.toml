@@ -490,6 +490,12 @@
 "hint.4QL-JOIN-APPROX-WRITE" = "Remova o USING: uma escrita segue só casamentos exatos."
 "err.4QL-JOIN-NORMALIZED" = "{count} casamento(s) entre {outer} e {inner} diferem só em caixa, acentos, espaços ou formato de número: {example}."
 "hint.4QL-JOIN-NORMALIZED" = "Serve para uma busca. Para exigir valores idênticos, declare os dois campos em máscaras."
+"err.4QL-JOIN-STRICT" = "O JOIN {name} compara campos declarados nas máscaras: FUZZY e NEAR foram ignorados e os valores precisam ser idênticos."
+"hint.4QL-JOIN-STRICT" = "Remova o USING ou junte campos que as máscaras não declaram."
+"err.4QL-JOIN-STRICT-MISS" = "{count} registro(s) de {outer} não têm valor idêntico em {inner}, mas casariam ignorando caixa, acentos ou espaços ({checked} de {total} registros verificados): {example}."
+"hint.4QL-JOIN-STRICT-MISS" = "As máscaras exigem valores idênticos: corrija os dados ou junte campos que as máscaras não declaram."
+"err.4QL-JOIN-AMBIGUOUS" = "As máscaras declaram mais de uma relação para o JOIN {name}: {options}."
+"hint.4QL-JOIN-AMBIGUOUS" = "Escreva o ON desejado."
 
 ["summary.kind.collections"]
 one = "1 coleção encontrada."

@@ -479,6 +479,12 @@
 "hint.4QL-JOIN-APPROX-WRITE" = "Remove USING: a write follows exact matches only."
 "err.4QL-JOIN-NORMALIZED" = "{count} match(es) between {outer} and {inner} differ only in case, accents, spacing or number format: {example}."
 "hint.4QL-JOIN-NORMALIZED" = "Fine for a search. To require identical values, declare both fields in masks."
+"err.4QL-JOIN-STRICT" = "JOIN {name} compares fields the masks declare: FUZZY and NEAR were ignored and values must be identical."
+"hint.4QL-JOIN-STRICT" = "Remove USING, or join fields the masks do not declare."
+"err.4QL-JOIN-STRICT-MISS" = "{count} record(s) of {outer} have no identical value in {inner} but would match ignoring case, accents or spacing ({checked} of {total} records checked): {example}."
+"hint.4QL-JOIN-STRICT-MISS" = "The masks require identical values: correct the data, or join fields the masks do not declare."
+"err.4QL-JOIN-AMBIGUOUS" = "The masks declare more than one relation for JOIN {name}: {options}."
+"hint.4QL-JOIN-AMBIGUOUS" = "Write the ON you want."
 
 ["summary.kind.collections"]
 one = "Found 1 collection."

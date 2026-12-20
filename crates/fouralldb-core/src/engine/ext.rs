@@ -96,6 +96,21 @@ impl ExtTx<'_> {
     }
 }
 
+/// Read access to the extension tables in a statement's snapshot.
+pub struct ExtView<'a>(pub(super) &'a dyn Kv);
+
+impl ExtView<'_> {
+    /// The value of `key`.
+    pub fn get(&self, t: ExtTable, key: &[u8]) -> Result<Option<Vec<u8>>, DbError> {
+        self.0.get(t.table(), key)
+    }
+
+    /// The rows whose key starts with `prefix`.
+    pub fn scan_prefix(&self, t: ExtTable, prefix: &[u8]) -> Result<ExtRows, DbError> {
+        self.0.scan(t.table(), prefix)
+    }
+}
+
 /// A chunk row: hash, location and reference count.
 pub type ChunkRow = ([u8; 32], ChunkLoc, u64);
 
@@ -109,6 +124,17 @@ impl Engine {
         match &self.cfg.guard {
             Some(g) => g.check(&ExtTx(tx), changes),
             None => Ok(()),
+        }
+    }
+
+    /// What the edition's rules say about JOIN keys, in the snapshot `kv` (FR-140).
+    pub(crate) fn join_schema(
+        &self,
+        kv: &dyn Kv,
+    ) -> Result<Option<Box<dyn super::JoinSchema>>, DbError> {
+        match &self.cfg.guard {
+            Some(g) => g.join_schema(&ExtView(kv)),
+            None => Ok(None),
         }
     }
 

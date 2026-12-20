@@ -9,12 +9,18 @@
 
 mod common;
 use common::*;
-use fouralldb_core::engine::{Outcome, Warning};
+use fouralldb_core::engine::{
+    Change, DbError, EngineConfig, ExtTx, ExtView, JoinSchema, Outcome, Warning, WriteGuard,
+};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// Customers and orders whose names differ in case, accents and spacing.
 fn shop() -> TestDb {
-    let mut db = TestDb::new();
+    shop_in(TestDb::new())
+}
+
+fn shop_in(mut db: TestDb) -> TestDb {
     for c in ["customers", "orders", "cities"] {
         db.run(&format!("CREATE COLLECTION {c}"));
     }
@@ -408,4 +414,123 @@ fn a_repeated_join_reuses_its_index_and_every_write_invalidates_it() {
     assert_eq!(sorted(nos(&db.run(&q))), vec![1, 4], "an insert is seen");
     db.run("DELETE FROM customers WHERE DOC.name = 'Ana Souza'");
     assert_eq!(nos(&db.run(&q)), vec![4], "a delete is seen");
+}
+
+/// Masks as an edition sees them: `orders.customer` REFERENCES `customers.name`; keys are the raw
+/// JSON value. `twice`: a second relation between the same collections.
+#[derive(Debug)]
+struct Masks {
+    twice: bool,
+}
+
+impl JoinSchema for Masks {
+    fn declared(&self, collection: &str, path: &str) -> bool {
+        matches!(
+            (collection, path),
+            ("orders", "customer") | ("customers", "name" | "city")
+        )
+    }
+    fn key(
+        &self,
+        _: &str,
+        paths: &[String],
+        doc: &serde_json::Map<String, Value>,
+    ) -> Option<String> {
+        paths
+            .iter()
+            .map(|p| doc.get(p).map(Value::to_string))
+            .collect::<Option<Vec<_>>>()
+            .map(|v| v.join("|"))
+    }
+    fn references(&self, outer: &str, inner: &str) -> Vec<Vec<(String, String)>> {
+        let mut out = Vec::new();
+        if (outer, inner) == ("orders", "customers") {
+            out.push(vec![("customer".to_owned(), "name".to_owned())]);
+            if self.twice {
+                out.push(vec![("city".to_owned(), "city".to_owned())]);
+            }
+        }
+        out
+    }
+}
+
+impl WriteGuard for Masks {
+    fn check(&self, _: &ExtTx<'_>, _: &[Change]) -> Result<(), DbError> {
+        Ok(())
+    }
+    fn drop_collection(&self, _: &ExtTx<'_>, _: &str) -> Result<(), DbError> {
+        Ok(())
+    }
+    fn join_schema(&self, _: &ExtView<'_>) -> Result<Option<Box<dyn JoinSchema>>, DbError> {
+        Ok(Some(Box::new(Masks { twice: self.twice })))
+    }
+}
+
+fn masked(twice: bool) -> TestDb {
+    let guard: Arc<dyn WriteGuard> = Arc::new(Masks { twice });
+    shop_in(TestDb::with_config(EngineConfig {
+        workers: 2,
+        guard: Some(guard),
+        ..EngineConfig::default()
+    }))
+}
+
+// @id TEST-INT-join-014 @fr FR-140 @fr FR-142 @type INTEGRATION
+#[test]
+fn declared_fields_match_strictly_and_say_what_normalization_would_have_matched() {
+    let mut db = masked(false);
+    let o = db.run(JOIN);
+    assert_eq!(nos(&o), vec![2], "only the identical 'Bruno Lima'");
+    assert!(warning(&o, "4QL-JOIN-NORMALIZED").is_none());
+    let w = warning(&o, "4QL-JOIN-STRICT-MISS").expect("strict miss");
+    let arg = |k: &str| {
+        w.args
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.clone())
+            .unwrap()
+    };
+    assert_eq!(
+        (arg("count"), arg("checked"), arg("total")),
+        ("2".into(), "3".into(), "3".into())
+    );
+    // An undeclared field keeps the normalized match, masks or not.
+    let free = db.run("FIND IN orders AS o JOIN customers AS c ON o.DOC.total = c.DOC.total");
+    assert!(warning(&free, "4QL-JOIN-STRICT-MISS").is_none());
+    let fuzzy = db.run(&format!("{JOIN} USING FUZZY"));
+    assert!(warning(&fuzzy, "4QL-JOIN-STRICT").is_some());
+    assert_eq!(nos(&fuzzy), vec![2], "FUZZY is ignored on declared fields");
+}
+
+// @id TEST-INT-join-015 @fr FR-140 @type INTEGRATION
+#[test]
+fn without_on_the_masks_give_the_relation_or_say_it_is_ambiguous() {
+    let mut db = masked(false);
+    let o = db.run("FIND IN orders AS o JOIN customers AS c VERBOSITY debug");
+    assert_eq!(nos(&o), vec![2]);
+    let step = o.plan.unwrap()["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["step"] == json!("join"))
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (step["on"].clone(), step["mode"].clone()),
+        (json!("masks"), json!("strict"))
+    );
+    assert_eq!(
+        db.code("FIND IN customers AS c JOIN cities AS t"),
+        "4QL-JOIN-ON-REQUIRED"
+    );
+    let mut two = masked(true);
+    let e = two
+        .try_run("FIND IN orders AS o JOIN customers AS c")
+        .unwrap_err();
+    assert_eq!(e.code, "4QL-JOIN-AMBIGUOUS");
+    assert!(
+        format!("{:?}", e.args).contains("o.DOC.customer = c.DOC.name"),
+        "{:?}",
+        e.args
+    );
 }

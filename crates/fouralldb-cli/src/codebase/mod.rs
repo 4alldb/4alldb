@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Version of the codebase ingest pipeline; a change triggers a full reindex.
-pub(crate) const PIPELINE_VERSION: u64 = 1;
+// 2: documentation sections CITE requirements and symbols (MENTIONS is reserved since 0.6.0).
+pub(crate) const PIPELINE_VERSION: u64 = 2;
 
 struct Names {
     repo: String,
@@ -547,13 +548,13 @@ pub(crate) fn ingest_codebase(
                 .take(40)
             {
                 dg.push_str(&format!(
-                    " MERGE (r:Requirement {{id: '{}'}}) CREATE (self)-[:MENTIONS]->(r)",
+                    " MERGE (r:Requirement {{id: '{}'}}) CREATE (self)-[:CITES]->(r)",
                     cypher_str(id)
                 ));
             }
             for sym in symbol_mentions.iter().take(20) {
                 dg.push_str(&format!(
-                    " MERGE (s:Symbol {{name: '{}'}}) CREATE (self)-[:MENTIONS]->(s)",
+                    " MERGE (s:Symbol {{name: '{}'}}) CREATE (self)-[:CITES]->(s)",
                     cypher_str(sym)
                 ));
             }

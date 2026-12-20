@@ -872,7 +872,9 @@ fn importing_a_bundle_streams_its_binaries_with_bounded_server_memory() {
 // @id TEST-STRESS-timeout-012 @fr NFR-03 @type STRESS
 #[test]
 fn a_runaway_query_times_out_and_the_server_keeps_answering() {
-    let s = Server::start(&["--query-timeout-secs", "2"]);
+    // Por quê: with a 2 s limit a setup INSERT itself timed out on a disk whose fsync takes ~1 s
+    // (also on 0.6.0); the limit and the bound keep the same 1.5 s margin.
+    let s = Server::start(&["--query-timeout-secs", "5"]);
     let rt = rt();
     rt.block_on(async {
         let mut c = Client::connect(&s.opts()).await.unwrap();
@@ -906,7 +908,7 @@ fn a_runaway_query_times_out_and_the_server_keeps_answering() {
             .unwrap_err();
         assert!(matches!(e.code(), Some("SRV-TIMEOUT")), "{e}");
         assert!(
-            t.elapsed() < Duration::from_millis(3500),
+            t.elapsed() < Duration::from_millis(6500),
             "{:?}",
             t.elapsed()
         );
@@ -1234,7 +1236,13 @@ fn timing_off_hides_the_elapsed_time_and_on_brings_it_back_in_both_languages() {
     );
     assert!(off < on, "{en}");
     // Por quê: same change; a fast statement is now shown in µs.
-    let timings = |t: &str| t.matches(" ms)").count() + t.matches(" µs)").count();
+    // Por quê: a slow disk adds "Storage warning: degraded (... 0.04 ms)."; only the elapsed time
+    // that ends a statement line counts.
+    let timings = |t: &str| {
+        t.lines()
+            .filter(|l| l.contains("   (") && (l.ends_with(" ms)") || l.ends_with(" µs)")))
+            .count()
+    };
     assert_eq!(timings(&en[..off]), 1, "timed before: {en}");
     assert_eq!(timings(&en[off..on]), 0, "hidden between: {en}");
     assert_eq!(timings(&en[on..]), 1, "timed again: {en}");

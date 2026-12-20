@@ -20,7 +20,7 @@ const MAX_INSTANCE: usize = 10_000;
 
 /// Function words of en-US and pt-BR (accent-folded): they never score.
 const PT_STOPWORDS: &str = "a o as os um uma uns umas de do da dos das em no na nos nas num numa por pelo pela pelos pelas para pra com sem sob que se e ou como mas mais menos muito ja nao sim depois antes quando onde ao aos ser sao foi era sera esta este esse isso isto aquele seu sua seus suas ele ela eles elas eu voce";
-const EN_STOPWORDS: &str = "the an of to in at by for from with without and or but not is are was were be been being it its this that these those how what when where which who why do does did after before into over under than then there their they them he she we you i my our your his her can will would should could may might has have had so if about also just only";
+const EN_STOPWORDS: &str = "the an of to in on at by for from with without and or but not is are was were be been being it its this that these those how what when where which who why do does did after before into over under than then there their they them he she we you i my our your his her can will would should could may might has have had so if about also just only";
 /// Abbreviations that do not end a sentence.
 const ABBREVIATIONS: &[&str] = &[
     "e.g", "i.e", "etc", "dr", "sr", "sra", "prof", "p", "fig", "art", "n",

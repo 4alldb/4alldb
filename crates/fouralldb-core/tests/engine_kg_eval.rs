@@ -54,20 +54,42 @@ struct Eval {
     forbidden_hits: Vec<String>,
     hub_related: Vec<String>,
     review_rows: Vec<Value>,
-    concept_keys: BTreeSet<String>,
     graph_text: String,
 }
 
 fn norm_pair(a: &str, b: &str) -> (String, String) {
-    if a <= b { (a.into(), b.into()) } else { (b.into(), a.into()) }
+    if a <= b {
+        (a.into(), b.into())
+    } else {
+        (b.into(), a.into())
+    }
 }
 
 fn metric(tp: u64, fp: u64, fn_: u64) -> Metric {
-    let p = if tp + fp == 0 { 0.0 } else { tp as f64 / (tp + fp) as f64 };
-    let r = if tp + fn_ == 0 { 0.0 } else { tp as f64 / (tp + fn_) as f64 };
-    let f1 = if p + r == 0.0 { 0.0 } else { 2.0 * p * r / (p + r) };
+    let p = if tp + fp == 0 {
+        0.0
+    } else {
+        tp as f64 / (tp + fp) as f64
+    };
+    let r = if tp + fn_ == 0 {
+        0.0
+    } else {
+        tp as f64 / (tp + fn_) as f64
+    };
+    let f1 = if p + r == 0.0 {
+        0.0
+    } else {
+        2.0 * p * r / (p + r)
+    };
     let r4 = |x: f64| (x * 10_000.0).round() / 10_000.0;
-    Metric { precision: r4(p), recall: r4(r), f1: r4(f1), tp, fp, fn_ }
+    Metric {
+        precision: r4(p),
+        recall: r4(r),
+        f1: r4(f1),
+        tp,
+        fp,
+        fn_,
+    }
 }
 
 fn run_once(doc: &Value) -> Eval {
@@ -77,7 +99,10 @@ fn run_once(doc: &Value) -> Eval {
     let mut params = serde_json::Map::new();
     let mut parts = Vec::new();
     for (i, r) in records.iter().enumerate() {
-        params.insert(format!("d{i}"), json!({"title": r["id"], "lang": r["lang"]}));
+        params.insert(
+            format!("d{i}"),
+            json!({"title": r["id"], "lang": r["lang"]}),
+        );
         params.insert(format!("n{i}"), r["note"].clone());
         parts.push(format!("DOC $d{i} NOTE $n{i}"));
     }
@@ -100,13 +125,17 @@ fn run_once(doc: &Value) -> Eval {
         let id = row["id"].as_u64().unwrap_or(0);
         let labels: Vec<String> = row["labels"]
             .as_array()
-            .map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_owned)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|l| l.as_str().map(str::to_owned))
+                    .collect()
+            })
             .unwrap_or_default();
-        if labels.iter().any(|l| l == "Concept") {
-            if let Some(k) = row["p"]["key"].as_str() {
-                key_of.insert(id, k.to_owned());
-                concept_keys.insert(k.to_owned());
-            }
+        if labels.iter().any(|l| l == "Concept")
+            && let Some(k) = row["p"]["key"].as_str()
+        {
+            key_of.insert(id, k.to_owned());
+            concept_keys.insert(k.to_owned());
         }
         let mut l = labels.clone();
         l.sort();
@@ -136,8 +165,14 @@ fn run_once(doc: &Value) -> Eval {
         let owner = row["owner"].as_str().and_then(|o| by_uuid.get(o).cloned());
         let from_id = row["from"].as_u64().unwrap_or(0);
         let to_id = row["to"].as_u64().unwrap_or(0);
-        let from = key_of.get(&from_id).cloned().unwrap_or_else(|| format!("#{from_id}"));
-        let to = key_of.get(&to_id).cloned().unwrap_or_else(|| format!("#{to_id}"));
+        let from = key_of
+            .get(&from_id)
+            .cloned()
+            .unwrap_or_else(|| format!("#{from_id}"));
+        let to = key_of
+            .get(&to_id)
+            .cloned()
+            .unwrap_or_else(|| format!("#{to_id}"));
         let typ = row["type"].as_str().unwrap_or("");
         let owner_label = owner.clone().unwrap_or_else(|| "?".into());
         dig_rels.push(format!("{typ}|{owner_label}|{from}|{to}|{}", row["p"]));
@@ -147,7 +182,10 @@ fn run_once(doc: &Value) -> Eval {
                 pred_mentions.entry(owner).or_default().insert(to.clone());
             }
             "IS_A" => {
-                pred_is_a.entry(owner).or_default().insert((from.clone(), to.clone()));
+                pred_is_a
+                    .entry(owner)
+                    .or_default()
+                    .insert((from.clone(), to.clone()));
             }
             "RELATED_TO" => {
                 let p = norm_pair(&from, &to);
@@ -157,13 +195,19 @@ fn run_once(doc: &Value) -> Eval {
                 pred_related.entry(owner).or_default().insert(p);
             }
             "ALIAS_OF" => {
-                pred_aliases.entry(owner).or_default().insert(norm_pair(&from, &to));
+                pred_aliases
+                    .entry(owner)
+                    .or_default()
+                    .insert(norm_pair(&from, &to));
             }
             _ => {}
         }
     }
     dig_rels.sort();
-    let digest = GraphDigest { nodes: digest_nodes, rels: dig_rels };
+    let digest = GraphDigest {
+        nodes: digest_nodes,
+        rels: dig_rels,
+    };
 
     // Expected labels per record.
     let mut exp_mentions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -174,7 +218,12 @@ fn run_once(doc: &Value) -> Eval {
         let id = r["id"].as_str().unwrap().to_owned();
         exp_mentions.insert(
             id.clone(),
-            r["mentions"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect(),
+            r["mentions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect(),
         );
         let mut set = BTreeSet::new();
         for p in r["is_a"].as_array().unwrap() {
@@ -198,7 +247,9 @@ fn run_once(doc: &Value) -> Eval {
         }
         exp_aliases.insert(id, set);
     }
-    let counts = |pred: &BTreeMap<String, BTreeSet<String>>, exp: &BTreeMap<String, BTreeSet<String>>| -> (u64, u64, u64) {
+    let counts = |pred: &BTreeMap<String, BTreeSet<String>>,
+                  exp: &BTreeMap<String, BTreeSet<String>>|
+     -> (u64, u64, u64) {
         let (mut tp, mut fp, mut fn_) = (0u64, 0u64, 0u64);
         let keys: BTreeSet<&String> = pred.keys().chain(exp.keys()).collect();
         for k in keys {
@@ -210,7 +261,9 @@ fn run_once(doc: &Value) -> Eval {
         }
         (tp, fp, fn_)
     };
-    let counts_pairs = |pred: &BTreeMap<String, BTreeSet<(String, String)>>, exp: &BTreeMap<String, BTreeSet<(String, String)>>| -> (u64, u64, u64) {
+    let counts_pairs = |pred: &BTreeMap<String, BTreeSet<(String, String)>>,
+                        exp: &BTreeMap<String, BTreeSet<(String, String)>>|
+     -> (u64, u64, u64) {
         let (mut tp, mut fp, mut fn_) = (0u64, 0u64, 0u64);
         let keys: BTreeSet<&String> = pred.keys().chain(exp.keys()).collect();
         for k in keys {
@@ -223,9 +276,7 @@ fn run_once(doc: &Value) -> Eval {
         (tp, fp, fn_)
     };
     if std::env::var("KG_EVAL_DUMP").is_ok() {
-        for (name, pred_m, exp_m) in [
-            ("MENTIONS", &pred_mentions, &exp_mentions),
-        ] {
+        for (name, pred_m, exp_m) in [("MENTIONS", &pred_mentions, &exp_mentions)] {
             let keys: BTreeSet<&String> = pred_m.keys().chain(exp_m.keys()).collect();
             for k in keys {
                 let p = pred_m.get(k).cloned().unwrap_or_default();
@@ -288,7 +339,9 @@ fn run_once(doc: &Value) -> Eval {
             if concept_keys.contains(f) || pred_mentions.values().any(|s| s.contains(f)) {
                 forbidden_hits.push(format!("key:{f}"));
             }
-            if (f.len() >= 8 && f.chars().any(|c| c.is_ascii_digit() || c == '-' || c == '_'))
+            if (f.len() >= 8
+                && f.chars()
+                    .any(|c| c.is_ascii_digit() || c == '-' || c == '_'))
                 && graph_text.contains(f)
             {
                 forbidden_hits.push(format!("value:{f}"));
@@ -298,13 +351,22 @@ fn run_once(doc: &Value) -> Eval {
     Eval {
         report,
         digest,
-        second_report: Report { version: 0, mentions: metric(0,0,0), is_a: metric(0,0,0), aliases: metric(0,0,0), related: metric(0,0,0), review: vec![] },
-        second_digest: GraphDigest { nodes: vec![], rels: vec![] },
+        second_report: Report {
+            version: 0,
+            mentions: metric(0, 0, 0),
+            is_a: metric(0, 0, 0),
+            aliases: metric(0, 0, 0),
+            related: metric(0, 0, 0),
+            review: vec![],
+        },
+        second_digest: GraphDigest {
+            nodes: vec![],
+            rels: vec![],
+        },
         violations,
         forbidden_hits,
         hub_related,
         review_rows,
-        concept_keys,
         graph_text,
     }
 }
@@ -318,7 +380,10 @@ fn eval() -> &'static Eval {
         first.second_report = second.report.clone();
         first.second_digest = second.digest.clone();
         if std::env::var("KG_EVAL_DUMP").is_ok() {
-            eprintln!("REPORT={}", serde_json::to_string_pretty(&first.report).unwrap());
+            eprintln!(
+                "REPORT={}",
+                serde_json::to_string_pretty(&first.report).unwrap()
+            );
             eprintln!("DIGEST_EQUAL={}", first.digest == first.second_digest);
             eprintln!("FORBIDDEN={:?}", first.forbidden_hits);
             eprintln!("HUB={:?}", first.hub_related);
@@ -357,7 +422,9 @@ fn aliases_meet_thresholds_and_difficult_pairs_go_to_review() {
         .filter_map(|r| r["subject"].as_str())
         .collect();
     assert!(
-        subjects.iter().any(|s| s.contains("x b") && s.contains("x c")),
+        subjects
+            .iter()
+            .any(|s| s.contains("x b") && s.contains("x c")),
         "{subjects:?}"
     );
 }
@@ -376,15 +443,24 @@ fn forbidden_keys_are_absent_and_ontology_has_zero_violations() {
     let e = eval();
     assert!(e.forbidden_hits.is_empty(), "{:?}", e.forbidden_hits);
     assert_eq!(e.violations, 0);
-    assert!(!e.graph_text.contains("ghp_"), "secret leaked into the graph");
+    assert!(
+        !e.graph_text.contains("ghp_"),
+        "secret leaked into the graph"
+    );
 }
 
 // @id TEST-EVAL-kg-006 @fr FR-140 @type EVAL
 #[test]
 fn determinism_and_snapshot_match_expected_json() {
     let e = eval();
-    assert_eq!(e.digest, e.second_digest, "two runs must project the same graph");
-    assert_eq!(e.report, e.second_report, "two runs must give the same metrics");
+    assert_eq!(
+        e.digest, e.second_digest,
+        "two runs must project the same graph"
+    );
+    assert_eq!(
+        e.report, e.second_report,
+        "two runs must give the same metrics"
+    );
     let expected: Report = serde_json::from_str(EXPECTED).unwrap();
     assert_eq!(e.report, expected, "expected.json snapshot changed");
 }

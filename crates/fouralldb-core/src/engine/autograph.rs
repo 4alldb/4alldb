@@ -398,10 +398,7 @@ fn note_items(plan: &KgPlan) -> Vec<Item> {
             value: m.key.clone(),
             path: None,
             field: "note".into(),
-            extra: vec![
-                ("surface", json!(m.surface)),
-                ("kind", json!(m.kind)),
-            ],
+            extra: vec![("surface", json!(m.surface)), ("kind", json!(m.kind))],
             rel_props: vec![("count", json!(m.count)), ("first", json!(m.first))],
         });
     }
@@ -472,10 +469,7 @@ fn note_items(plan: &KgPlan) -> Vec<Item> {
                 kind: e.canonical_kind,
             },
             field: "note".into(),
-            props: vec![
-                ("method", json!("fs-v1")),
-                ("score", json!(e.score)),
-            ],
+            props: vec![("method", json!("fs-v1")), ("score", json!(e.score))],
         });
     }
     out

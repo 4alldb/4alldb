@@ -65,7 +65,13 @@ fn the_first_record_of_an_empty_collection_gets_a_graph_without_a_graph_part() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|n| n["labels"].as_array().unwrap().iter().any(|l| l == "Record"))
+        .find(|n| {
+            n["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l == "Record")
+        })
         .unwrap();
     assert_eq!(anchor["properties"]["_graph_rules"], 2);
 }

@@ -108,14 +108,16 @@ mod tests {
         let mut mentions: BTreeMap<String, MentionItem> = BTreeMap::new();
         for (s, keys) in sentences.iter().enumerate() {
             for k in *keys {
-                let e = mentions.entry((*k).to_owned()).or_insert_with(|| MentionItem {
-                    key: (*k).to_owned(),
-                    surface: (*k).to_owned(),
-                    kind: "term",
-                    count: 0,
-                    first: 0,
-                    sentences: Vec::new(),
-                });
+                let e = mentions
+                    .entry((*k).to_owned())
+                    .or_insert_with(|| MentionItem {
+                        key: (*k).to_owned(),
+                        surface: (*k).to_owned(),
+                        kind: "term",
+                        count: 0,
+                        first: 0,
+                        sentences: Vec::new(),
+                    });
                 e.count += 1;
                 if !e.sentences.contains(&(s as u32)) {
                     e.sentences.push(s as u32);
@@ -163,11 +165,7 @@ mod tests {
     fn counting_is_per_sentence_distinct_and_empty_corpora_are_safe() {
         assert!(learn(&[]).pairs.is_empty());
         assert_eq!(learn(&[]).sentences, 0);
-        let n = note_mentions(&[
-            &["a", "a", "b"],
-            &["a", "b"],
-            &["b"],
-        ]);
+        let n = note_mentions(&[&["a", "a", "b"], &["a", "b"], &["b"]]);
         let f = learn(&[n]);
         assert_eq!(f.sentences, 3);
         assert!(f.pairs.is_empty(), "a appears in all sentences (hub)");
@@ -192,10 +190,7 @@ mod tests {
         let got = analyze(n, &ca, &pairs);
         assert_eq!(got.len(), MAX_PAIRS);
         assert_eq!(got[0].0, "k00000");
-        assert_eq!(
-            normalize_pair("z", "a"),
-            ("a".to_owned(), "z".to_owned())
-        );
+        assert_eq!(normalize_pair("z", "a"), ("a".to_owned(), "z".to_owned()));
         // Determinism.
         assert_eq!(got, analyze(n, &ca, &pairs));
     }

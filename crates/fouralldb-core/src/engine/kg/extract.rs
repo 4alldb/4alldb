@@ -2,9 +2,9 @@
 //! Mention extraction from the note (FR-135): gazetteer, Hearst noun phrases, quotes, acronyms
 //! and capitalized phrases, with deterministic longest-match selection and provenance filters.
 
+use super::KgState;
 use super::hearst::{self, IsAEdge};
 use super::ontology::{MAX_CONCEPT_CHARS, MAX_CONCEPT_WORDS};
-use super::KgState;
 use crate::cypher::Uuid;
 use crate::embed::fold;
 use crate::engine::autograph::ENTITY_FIELDS;
@@ -113,10 +113,7 @@ fn key_filter(key: &str, surface: &str) -> bool {
         return false;
     }
     let trimmed = surface.trim();
-    if Uuid::parse_str(trimmed).is_ok() || is_date(trimmed) || is_url(trimmed) {
-        return false;
-    }
-    true
+    !(Uuid::parse_str(trimmed).is_ok() || is_date(trimmed) || is_url(trimmed))
 }
 
 /// Normalizes a short entity value into `(key, surface, kind)` or `None` when filtered.
@@ -163,7 +160,9 @@ fn normalize_span(
         .map(|t| t.folded.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    let surface: String = text[tokens[start].start..tokens[end - 1].end].nfc().collect();
+    let surface: String = text[tokens[start].start..tokens[end - 1].end]
+        .nfc()
+        .collect();
     if !key_filter(&key, &surface) {
         return None;
     }
@@ -171,11 +170,7 @@ fn normalize_span(
 }
 
 /// Gazetteer keys: learned keys plus short entity values of the record's own document.
-fn gazetteer_keys(
-    state: &KgState,
-    opts: &ExtractOpts<'_>,
-    tokens: &[Token],
-) -> BTreeSet<String> {
+fn gazetteer_keys(state: &KgState, opts: &ExtractOpts<'_>, tokens: &[Token]) -> BTreeSet<String> {
     let mut out: BTreeSet<String> = state.gazetteer.keys().cloned().collect();
     let Some(doc) = opts.doc else { return out };
     let mut keys: Vec<&String> = doc.keys().filter(|k| !k.starts_with('_')).collect();
@@ -436,11 +431,7 @@ pub(crate) fn extract(
             .map(|x| x.folded.as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        if single
-            && at_start
-            && !mid_cap.contains(&tokens[start].folded)
-            && !gaz.contains(&key)
-        {
+        if single && at_start && !mid_cap.contains(&tokens[start].folded) && !gaz.contains(&key) {
             i = end;
             continue;
         }
@@ -486,7 +477,10 @@ pub(crate) fn extract(
         e.count += 1;
         e.first = e.first.min(c.start as u32);
         e.sentences.insert(sentence);
-        let s = e.surfaces.entry(c.surface.clone()).or_insert((0, c.start as u32));
+        let s = e
+            .surfaces
+            .entry(c.surface.clone())
+            .or_insert((0, c.start as u32));
         s.0 += 1;
     }
     let mut mentions: Vec<MentionItem> = agg
@@ -525,6 +519,7 @@ pub(crate) fn extract(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::engine::lexical::tokenize;
@@ -545,7 +540,9 @@ mod tests {
     // @id TEST-UNIT-kg-023 @fr FR-135 @type UNIT
     #[test]
     fn sources_cover_mid_sentence_capital_siglas_quotes_and_sentence_start_rule() {
-        let e = run(r#"O projeto "Rede Azul" usa IA e processa dados na NASA. Projeto Azul avança. Azul."#);
+        let e = run(
+            r#"O projeto "Rede Azul" usa IA e processa dados na NASA. Projeto Azul avança. Azul."#,
+        );
         let got: Vec<&str> = e.mentions.iter().map(|m| m.key.as_str()).collect();
         assert!(got.contains(&"rede azul"), "{got:?}");
         assert!(got.contains(&"ia"), "{got:?}");
@@ -604,7 +601,10 @@ mod tests {
         assert_eq!(m.key, "capivara");
         assert_eq!(m.surface, "Capivara");
         assert_eq!(m.count, 3);
-        assert_eq!(e.mentions, run("Capivara capivara CAPIVARA. Capivara.").mentions);
+        assert_eq!(
+            e.mentions,
+            run("Capivara capivara CAPIVARA. Capivara.").mentions
+        );
         // More than 32 distinct capitalized mid-sentence terms: the cap holds and is stable.
         let many = (0..40)
             .map(|i| format!("Termo{i}"))

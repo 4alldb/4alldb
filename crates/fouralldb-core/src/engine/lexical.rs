@@ -7,12 +7,15 @@
 
 use crate::cypher::Uuid;
 use crate::embed::fold;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+#[cfg(test)]
+use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const K1: f32 = 1.2;
 const B: f32 = 0.75;
 /// Deterministic cap of instances returned by a vocabulary query.
+#[cfg(test)]
 const MAX_INSTANCE: usize = 10_000;
 
 /// Function words of en-US and pt-BR (accent-folded): they never score.
@@ -62,6 +65,7 @@ pub(crate) struct Token {
 }
 
 /// One occurrence of a term in the vocabulary view.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Instance {
     /// Record the passage belongs to.
@@ -96,7 +100,12 @@ fn trim_span(text: &str, mut a: usize, mut b: usize) -> Option<(usize, usize)> {
     while a < b && text[a..b].chars().next().is_some_and(char::is_whitespace) {
         a += text[a..b].chars().next()?.len_utf8();
     }
-    while b > a && text[a..b].chars().next_back().is_some_and(char::is_whitespace) {
+    while b > a
+        && text[a..b]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace)
+    {
         b -= text[a..b].chars().next_back()?.len_utf8();
     }
     (a < b).then_some((a, b))
@@ -197,7 +206,13 @@ pub(crate) fn tokenize(text: &str) -> Vec<Token> {
     out
 }
 
-fn push_token(raw: &str, start: usize, end: usize, ranges: &[(usize, usize)], out: &mut Vec<Token>) {
+fn push_token(
+    raw: &str,
+    start: usize,
+    end: usize,
+    ranges: &[(usize, usize)],
+    out: &mut Vec<Token>,
+) {
     if raw.is_empty() {
         return;
     }
@@ -231,9 +246,11 @@ struct Doc {
     len: u32,
     terms: Vec<String>,
     /// Folded tokens of the passage in order, with their sentence, for phrase/near.
+    #[cfg(test)]
     tokens: Vec<(String, u32)>,
 }
 
+// shortcut: phrase/near/prefix/vocabulary queries are test-only until a statement uses them.
 /// Positional index of one collection.
 #[derive(Default)]
 pub(crate) struct Lexical {
@@ -253,8 +270,10 @@ impl Lexical {
         let all = tokenize(text);
         let mut len = 0u32;
         let mut unique = Vec::new();
+        #[cfg(test)]
         let mut tokens = Vec::with_capacity(all.len());
         for t in all {
+            #[cfg(test)]
             tokens.push((t.folded.clone(), t.sentence));
             if t.stop {
                 continue;
@@ -274,6 +293,7 @@ impl Lexical {
                 rec,
                 len,
                 terms: unique,
+                #[cfg(test)]
                 tokens,
             },
         );
@@ -328,6 +348,7 @@ impl Lexical {
     }
 
     /// `fts5vocab` `row`: (distinct records, total occurrences).
+    #[cfg(test)]
     pub(crate) fn vocab_row(&self, term: &str) -> Option<(u32, u32)> {
         let term = fold(term);
         let post = self.postings.get(&term)?;
@@ -343,6 +364,7 @@ impl Lexical {
     }
 
     /// `fts5vocab` `col`: ("note", distinct records, total occurrences).
+    #[cfg(test)]
     pub(crate) fn vocab_col(&self, term: &str) -> Vec<(String, u32, u32)> {
         self.vocab_row(term)
             .map(|(r, o)| vec![("note".to_owned(), r, o)])
@@ -350,6 +372,7 @@ impl Lexical {
     }
 
     /// `fts5vocab` `instance`: every occurrence ordered by (record, passage, offset).
+    #[cfg(test)]
     pub(crate) fn vocab_instance(&self, term: &str) -> Vec<Instance> {
         let term = fold(term);
         let Some(post) = self.postings.get(&term) else {
@@ -379,6 +402,7 @@ impl Lexical {
     }
 
     /// Occurrences per record of a contiguous phrase inside a sentence and a passage.
+    #[cfg(test)]
     pub(crate) fn phrase(&self, words: &[&str]) -> Vec<(Uuid, u32)> {
         if words.is_empty() {
             return Vec::new();
@@ -391,9 +415,7 @@ impl Lexical {
                 continue;
             }
             for i in 0..=d.tokens.len() - len {
-                let same_sentence = d.tokens[i..i + len]
-                    .windows(2)
-                    .all(|w| w[0].1 == w[1].1);
+                let same_sentence = d.tokens[i..i + len].windows(2).all(|w| w[0].1 == w[1].1);
                 if same_sentence
                     && d.tokens[i..i + len]
                         .iter()
@@ -408,6 +430,7 @@ impl Lexical {
     }
 
     /// Occurrences per record of `a` and `b` at most `k` tokens apart in the same sentence.
+    #[cfg(test)]
     pub(crate) fn near(&self, a: &str, b: &str, k: usize) -> Vec<(Uuid, u32)> {
         let (a, b) = (fold(a), fold(b));
         let mut counts: BTreeMap<Uuid, u32> = BTreeMap::new();
@@ -431,6 +454,7 @@ impl Lexical {
     }
 
     /// Sorted vocabulary terms starting with the folded prefix.
+    #[cfg(test)]
     pub(crate) fn prefix(&self, p: &str) -> Vec<String> {
         let p = fold(p);
         self.postings
@@ -444,6 +468,7 @@ impl Lexical {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -546,10 +571,7 @@ mod tests {
         ix.add(r1, "rio claro");
         ix.add(r2, "rio grande");
         assert_eq!(ix.vocab_row("rio"), Some((2, 3)));
-        assert_eq!(
-            ix.vocab_col("rio"),
-            vec![("note".to_owned(), 2, 3)]
-        );
+        assert_eq!(ix.vocab_col("rio"), vec![("note".to_owned(), 2, 3)]);
         let inst = ix.vocab_instance("rio");
         assert_eq!(inst.len(), 3);
         assert_eq!(inst[0].rec, r1);
@@ -569,10 +591,7 @@ mod tests {
         ix.add(r, "rio. grande");
         assert_eq!(ix.phrase(&["rio", "grande"]), vec![(r, 2)]);
         assert_eq!(ix.near("rio", "grande", 1), vec![(r, 2)]);
-        assert_eq!(
-            ix.prefix("ri"),
-            vec!["rio".to_owned()]
-        );
+        assert_eq!(ix.prefix("ri"), vec!["rio".to_owned()]);
         assert_eq!(ix.prefix("zz"), Vec::<String>::new());
     }
 
@@ -611,8 +630,16 @@ mod tests {
         let second = (ix.vocab_row("beta"), ix.vocab_instance("beta"));
         assert_eq!(first.0, second.0);
         assert_eq!(
-            first.1.iter().map(|i| (&i.rec, i.offset)).collect::<Vec<_>>(),
-            second.1.iter().map(|i| (&i.rec, i.offset)).collect::<Vec<_>>()
+            first
+                .1
+                .iter()
+                .map(|i| (&i.rec, i.offset))
+                .collect::<Vec<_>>(),
+            second
+                .1
+                .iter()
+                .map(|i| (&i.rec, i.offset))
+                .collect::<Vec<_>>()
         );
     }
 }

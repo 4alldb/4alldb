@@ -288,15 +288,13 @@ fn check_cycles(edges: &[&VEdge], out: &mut Vec<Violation>) {
                         stack.push((v, 0));
                         depth += 1;
                     }
-                    1 => {
-                        if reported.insert(format!("{u}->{v}")) {
-                            out.push(violation(
-                                "KG-ACYCLIC",
-                                u,
-                                "ACYCLIC",
-                                format!("cycle through {u} -> {v}"),
-                            ));
-                        }
+                    1 if reported.insert(format!("{u}->{v}")) => {
+                        out.push(violation(
+                            "KG-ACYCLIC",
+                            u,
+                            "ACYCLIC",
+                            format!("cycle through {u} -> {v}"),
+                        ));
                     }
                     _ => {}
                 }
@@ -520,6 +518,7 @@ pub(crate) fn show_rows() -> Vec<Value> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -606,13 +605,34 @@ mod tests {
             edges: vec![
                 edge("self", "IN_LANGUAGE", "l1", json!({})),
                 edge("self", "IN_LANGUAGE", "l2", json!({})),
-                edge("a", "RELATED_TO", "b", json!({"pmi": "x", "support": 2, "window": "sentence"})),
-                edge("a", "ALIAS_OF", "b", json!({"method": "fs-v1", "score": 1.0})),
-                edge("a", "ALIAS_OF", "a", json!({"method": "fs-v1", "score": 1.0})),
+                edge(
+                    "a",
+                    "RELATED_TO",
+                    "b",
+                    json!({"pmi": "x", "support": 2, "window": "sentence"}),
+                ),
+                edge(
+                    "a",
+                    "ALIAS_OF",
+                    "b",
+                    json!({"method": "fs-v1", "score": 1.0}),
+                ),
+                edge(
+                    "a",
+                    "ALIAS_OF",
+                    "a",
+                    json!({"method": "fs-v1", "score": 1.0}),
+                ),
             ],
         };
         let got = codes(&g);
-        for code in ["KG-CARD", "KG-FUNCTIONAL", "KG-UNIQUE", "KG-DATATYPE", "KG-IRREFLEXIVE"] {
+        for code in [
+            "KG-CARD",
+            "KG-FUNCTIONAL",
+            "KG-UNIQUE",
+            "KG-DATATYPE",
+            "KG-IRREFLEXIVE",
+        ] {
             assert!(got.contains(&code), "{code} missing in {got:?}");
         }
     }
@@ -621,7 +641,11 @@ mod tests {
     #[test]
     fn acyclicity_and_irreflexivity_cover_direct_and_transitive_cycles() {
         let mut g = VGraph {
-            nodes: vec![concept("a", "alpha"), concept("b", "beta"), concept("c", "gamma")],
+            nodes: vec![
+                concept("a", "alpha"),
+                concept("b", "beta"),
+                concept("c", "gamma"),
+            ],
             edges: vec![
                 edge("a", "IS_A", "b", json!({"pattern": "p", "confidence": 1.0})),
                 edge("b", "IS_A", "c", json!({"pattern": "p", "confidence": 1.0})),

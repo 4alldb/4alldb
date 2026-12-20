@@ -15,7 +15,9 @@ use super::lexical;
 use super::{DbError, Engine};
 use extract::{ExtractOpts, MentionItem};
 use hearst::IsAEdge;
-use ontology::{MAX_ALIAS, MAX_IS_A, MAX_RELATED, VEdge, VGraph, VNode, Violation, validate_graph};
+#[cfg(test)]
+use ontology::Violation;
+use ontology::{MAX_ALIAS, MAX_IS_A, MAX_RELATED, VEdge, VGraph, VNode, validate_graph};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -367,6 +369,7 @@ pub(crate) fn plan_view(plan: &KgPlan) -> VGraph {
 }
 
 /// Validates a planned note graph against the ontology catalog.
+#[cfg(test)]
 pub(crate) fn validate_planned(plan: &KgPlan) -> Result<(), Vec<Violation>> {
     let v = validate_graph(&plan_view(plan));
     if v.is_empty() { Ok(()) } else { Err(v) }
@@ -400,16 +403,16 @@ fn sanitize(mut plan: KgPlan) -> KgPlan {
                     plan.aliases.retain(|e| e.alias != key);
                     changed |= before != plan.aliases.len();
                 }
-            } else if v.predicate.is_empty() {
-                if let Some(key) = v.subject.strip_prefix("c:") {
-                    let before = plan.mentions.len() + plan.aliases.len();
-                    plan.mentions.retain(|m| m.key != key);
-                    plan.aliases
-                        .retain(|a| a.alias != key && a.canonical != key);
-                    plan.is_a.retain(|e| e.hypo != key && e.hyper != key);
-                    plan.related.retain(|e| e.a != key && e.b != key);
-                    changed |= before != plan.mentions.len() + plan.aliases.len();
-                }
+            } else if v.predicate.is_empty()
+                && let Some(key) = v.subject.strip_prefix("c:")
+            {
+                let before = plan.mentions.len() + plan.aliases.len();
+                plan.mentions.retain(|m| m.key != key);
+                plan.aliases
+                    .retain(|a| a.alias != key && a.canonical != key);
+                plan.is_a.retain(|e| e.hypo != key && e.hyper != key);
+                plan.related.retain(|e| e.a != key && e.b != key);
+                changed |= before != plan.mentions.len() + plan.aliases.len();
             }
         }
         if !changed {
@@ -552,7 +555,7 @@ pub(crate) fn plan(
                 alias_surface: surface.clone(),
                 alias_kind: extract::kind_of(surface),
                 canonical_surface: canon_surface.clone(),
-                canonical_kind: *canon_kind,
+                canonical_kind: canon_kind,
             });
         }
     }
@@ -858,6 +861,7 @@ pub(crate) fn due_collections(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 

@@ -131,10 +131,7 @@ fn clean_gap(text: &str, a: usize, b: usize) -> bool {
 }
 
 fn list_gap(text: &str, a: usize, b: usize) -> bool {
-    a <= b
-        && text[a..b]
-            .chars()
-            .all(|c| c.is_whitespace() || c == ',')
+    a <= b && text[a..b].chars().all(|c| c.is_whitespace() || c == ',')
 }
 
 fn np_from(tokens: &[Token], text: &str, start: usize, end: usize) -> Np {
@@ -318,12 +315,7 @@ struct ConnectorHit {
     confidence: f64,
 }
 
-fn match_native(
-    text: &str,
-    tokens: &[Token],
-    i: usize,
-    used: &[bool],
-) -> Option<ConnectorHit> {
+fn match_native(text: &str, tokens: &[Token], i: usize, used: &[bool]) -> Option<ConnectorHit> {
     let sentence = tokens[i].sentence;
     for p in NATIVE {
         for connector in p.connectors {
@@ -462,9 +454,10 @@ pub(crate) fn extract(
         for u in &mut used[i..hit.end] {
             *u = true;
         }
-        let left = left_np(tokens, text, i, sentence).map(|np| left_list(tokens, text, np, sentence));
-        let right =
-            right_np(tokens, text, hit.end, sentence).map(|np| right_list(tokens, text, np, sentence));
+        let left =
+            left_np(tokens, text, i, sentence).map(|np| left_list(tokens, text, np, sentence));
+        let right = right_np(tokens, text, hit.end, sentence)
+            .map(|np| right_list(tokens, text, np, sentence));
         if let (Some(left), Some(right)) = (left, right) {
             for np in left.iter().chain(&right) {
                 nps.push(np.clone());

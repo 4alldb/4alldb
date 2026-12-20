@@ -20,7 +20,9 @@ const EXAMPLE: &str =
     "A capivara é um mamífero. O mamífero, como a capivara e a lontra, vive na América do Sul.";
 
 fn graph_of(db: &mut TestDb, coll: &str, id: &str) -> Value {
-    db.run(&format!("GET FROM {coll} ID '{id}' VERBOSITY full")).rows[0]["graph"].clone()
+    db.run(&format!("GET FROM {coll} ID '{id}' VERBOSITY full"))
+        .rows[0]["graph"]
+        .clone()
 }
 
 fn rels(g: &Value, kind: &str) -> Vec<Value> {
@@ -40,7 +42,13 @@ fn concept_keys(g: &Value) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|n| n["labels"].as_array().unwrap().iter().any(|l| l == "Concept"))
+        .filter(|n| {
+            n["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l == "Concept")
+        })
         .filter_map(|n| n["properties"]["key"].as_str().map(str::to_owned))
         .collect();
     out.sort();
@@ -77,8 +85,14 @@ fn project_graph(g: &Value) -> Value {
         .unwrap()
         .iter()
         .map(|r| {
-            let from = r["from"].as_u64().and_then(|id| identity.get(&id).cloned()).unwrap_or_default();
-            let to = r["to"].as_u64().and_then(|id| identity.get(&id).cloned()).unwrap_or_default();
+            let from = r["from"]
+                .as_u64()
+                .and_then(|id| identity.get(&id).cloned())
+                .unwrap_or_default();
+            let to = r["to"]
+                .as_u64()
+                .and_then(|id| identity.get(&id).cloned())
+                .unwrap_or_default();
             json!({"type": r["type"], "props": r["properties"], "from": from, "to": to})
         })
         .collect();
@@ -93,7 +107,13 @@ fn cypher_keys(db: &mut TestDb, rel: &str) -> Vec<String> {
         ))
         .rows
         .iter()
-        .map(|r| format!("{}>{}", r["a"].as_str().unwrap_or(""), r["b"].as_str().unwrap_or("")))
+        .map(|r| {
+            format!(
+                "{}>{}",
+                r["a"].as_str().unwrap_or(""),
+                r["b"].as_str().unwrap_or("")
+            )
+        })
         .collect();
     out.sort();
     out
@@ -126,25 +146,32 @@ fn first_record_gets_mentions_is_a_language_and_rules_two() {
     assert_eq!(rels(&g, "MENTIONS").len(), 4, "{g}");
     assert_eq!(rels(&g, "IS_A").len(), 2, "{g}");
     assert_eq!(rels(&g, "IN_LANGUAGE").len(), 1, "{g}");
-    assert_eq!(concept_keys(&g), ["america do sul", "capivara", "lontra", "mamifero"]);
-    assert!(g["relationships"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|r| r["properties"]["_auto"] == json!(true)));
+    assert_eq!(
+        concept_keys(&g),
+        ["america do sul", "capivara", "lontra", "mamifero"]
+    );
+    assert!(
+        g["relationships"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["properties"]["_auto"] == json!(true))
+    );
     let anchor = g["nodes"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|n| n["labels"].as_array().unwrap().iter().any(|l| l == "Record"))
+        .find(|n| {
+            n["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l == "Record")
+        })
         .unwrap();
     assert_eq!(anchor["properties"]["_graph_rules"], json!(2));
     let isa = cypher_keys(&mut db, "IS_A");
-    assert_eq!(
-        isa,
-        ["capivara>mamifero", "lontra>mamifero"],
-        "{isa:?}"
-    );
+    assert_eq!(isa, ["capivara>mamifero", "lontra>mamifero"], "{isa:?}");
 }
 
 // @id TEST-INT-kg-002 @fr FR-135 @type INTEGRATION
@@ -167,14 +194,15 @@ fn english_and_portuguese_notes_produce_the_same_structure_without_translation()
                 *nodes.entry(l.as_str().unwrap().to_owned()).or_default() += 1;
             }
         }
-        let rels: BTreeMap<String, usize> = g["relationships"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .fold(BTreeMap::new(), |mut m, r| {
-                *m.entry(r["type"].as_str().unwrap().to_owned()).or_default() += 1;
-                m
-            });
+        let rels: BTreeMap<String, usize> =
+            g["relationships"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .fold(BTreeMap::new(), |mut m, r| {
+                    *m.entry(r["type"].as_str().unwrap().to_owned()).or_default() += 1;
+                    m
+                });
         (nodes, rels)
     };
     let ge = graph_of(&mut db, "notas", &en);
@@ -204,15 +232,36 @@ fn complement_dedupes_declared_keys_and_no_auto_turns_everything_off() {
     // The declared key suppresses the note mention of capivara and the IS_A that needs it.
     assert!(!concept_keys(&g).contains(&"capivara".to_owned()), "{g}");
     assert_eq!(rels(&g, "MENTIONS").len(), 3, "{g}");
-    assert!(rels(&g, "HAS_TAGS").len() == 1, "user relation not repeated: {g}");
+    assert!(
+        rels(&g, "HAS_TAGS").len() == 1,
+        "user relation not repeated: {g}"
+    );
     let anchor = g["nodes"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|n| n["labels"].as_array().unwrap().iter().any(|l| l == "Record"))
+        .find(|n| {
+            n["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l == "Record")
+        })
         .unwrap();
-    assert!(anchor["labels"].as_array().unwrap().iter().any(|l| l == "Livro"));
-    assert!(!anchor["labels"].as_array().unwrap().iter().any(|l| l == "notas"));
+    assert!(
+        anchor["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "Livro")
+    );
+    assert!(
+        !anchor["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "notas")
+    );
     assert_eq!(cypher_keys(&mut db, "IS_A"), ["lontra>mamifero"]);
     // NO AUTO turns the whole generated graph off.
     let off = db
@@ -231,7 +280,9 @@ fn note_update_recomputes_and_removes_orphan_concepts() {
     let mut db = TestDb::new();
     db.run("CREATE COLLECTION notas");
     let id = db
-        .run(&format!(r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#))
+        .run(&format!(
+            r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#
+        ))
         .ids[0]
         .clone();
     assert!(concept_keys(&graph_of(&mut db, "notas", &id)).contains(&"capivara".to_owned()));
@@ -245,17 +296,27 @@ fn note_update_recomputes_and_removes_orphan_concepts() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|n| n["labels"].as_array().unwrap().iter().any(|l| l == "Record"))
+        .find(|n| {
+            n["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l == "Record")
+        })
         .unwrap();
     assert_eq!(anchor["properties"]["_graph_rules"], json!(2));
-    let all = db
-        .run("CYPHER 'MATCH (c:Concept) RETURN c.key AS k'")
-        .rows;
+    let all = db.run("CYPHER 'MATCH (c:Concept) RETURN c.key AS k'").rows;
     let keys: Vec<&str> = all.iter().filter_map(|r| r["k"].as_str()).collect();
-    assert!(!keys.contains(&"capivara") && !keys.contains(&"mamifero"), "{keys:?}");
+    assert!(
+        !keys.contains(&"capivara") && !keys.contains(&"mamifero"),
+        "{keys:?}"
+    );
     // DOC update keeps the note graph and does not create duplicates.
     db.run(&format!("UPDATE notas ID '{id}' SET DOC.title = 'Outro'"));
-    assert_eq!(concept_keys(&graph_of(&mut db, "notas", &id)), ["lontra", "mustelideo"]);
+    assert_eq!(
+        concept_keys(&graph_of(&mut db, "notas", &id)),
+        ["lontra", "mustelideo"]
+    );
 }
 
 // @id TEST-INT-kg-005 @fr FR-106 @type INTEGRATION
@@ -283,14 +344,17 @@ fn secret_values_and_quarantined_fields_never_become_nodes() {
             None,
         )
         .ids[0]
-        .clone()
+            .clone()
     };
     insert(&mut db, fake.clone(), "Livro comum.");
     insert(&mut db, fake, "Livro comum.");
     let clean = insert(&mut db, "Editora Azul".into(), "Livro comum.");
     let g = graph_of(&mut db, "notas", &clean);
     assert!(rels(&g, "HAS_EDITORA").is_empty(), "{g}");
-    assert!(!concept_keys(&g).contains(&"editora azul".to_owned()), "{g}");
+    assert!(
+        !concept_keys(&g).contains(&"editora azul".to_owned()),
+        "{g}"
+    );
     let rows = db.run("SHOW SECRETS ON notas").rows;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["path"], "editora");
@@ -302,7 +366,9 @@ fn secret_values_and_quarantined_fields_never_become_nodes() {
 fn graph_write_never_alters_generated_note_elements_and_concept_is_reserved() {
     let mut db = TestDb::new();
     db.run("CREATE COLLECTION notas");
-    db.run(&format!(r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#));
+    db.run(&format!(
+        r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#
+    ));
     let before = cypher_keys(&mut db, "IS_A");
     assert_eq!(
         db.code("GRAPH WRITE $$ CREATE (:Concept {key: 'x'}) $$ EXPECT 1"),
@@ -313,12 +379,15 @@ fn graph_write_never_alters_generated_note_elements_and_concept_is_reserved() {
         "GRF-FORBIDDEN"
     );
     assert_eq!(
-        db.code("GRAPH WRITE $$ MATCH (c:Concept {key: 'capivara'}) SET c.key = 'x' $$ EXPECT 1 FORCE"),
+        db.code(
+            "GRAPH WRITE $$ MATCH (c:Concept {key: 'capivara'}) SET c.key = 'x' $$ EXPECT 1 FORCE"
+        ),
         "GRF-FORBIDDEN"
     );
     assert_eq!(cypher_keys(&mut db, "IS_A"), before);
     assert_eq!(
-        db.run("CYPHER 'MATCH (c:Concept) RETURN count(c) AS n'").rows[0]["n"],
+        db.run("CYPHER 'MATCH (c:Concept) RETURN count(c) AS n'")
+            .rows[0]["n"],
         4
     );
 }
@@ -329,7 +398,9 @@ fn two_databases_produce_the_same_projected_graph() {
     fn project(db: &mut TestDb) -> Value {
         db.run("CREATE COLLECTION notas");
         let id = db
-            .run(&format!(r#"INSERT INTO notas DOC {{"title": "Capivaras"}} NOTE '{EXAMPLE}'"#))
+            .run(&format!(
+                r#"INSERT INTO notas DOC {{"title": "Capivaras"}} NOTE '{EXAMPLE}'"#
+            ))
             .ids[0]
             .clone();
         let g = graph_of(db, "notas", &id);
@@ -459,8 +530,16 @@ fn maturation_at_20_and_doubling_learns_patterns_cooccurrence_and_aliases() {
         .unwrap()
         .to_owned();
     let before = graph_of(&mut db, "notas", &first);
-    assert_eq!(db.engine.derive_step(256).unwrap(), 0, "empty queue still matures");
-    assert_eq!(graph_of(&mut db, "notas", &first), before, "maturation touches no record");
+    assert_eq!(
+        db.engine.derive_step(256).unwrap(),
+        0,
+        "empty queue still matures"
+    );
+    assert_eq!(
+        graph_of(&mut db, "notas", &first),
+        before,
+        "maturation touches no record"
+    );
     let probe = db
         .run_with(
             "INSERT INTO notas DOC $d NOTE $n",
@@ -473,11 +552,21 @@ fn maturation_at_20_and_doubling_learns_patterns_cooccurrence_and_aliases() {
     assert_eq!(rels(&g, "RELATED_TO").len(), 1, "{g}");
     assert_eq!(rels(&g, "ALIAS_OF").len(), 1, "{g}");
     let isa = &rels(&g, "IS_A")[0];
-    assert!(isa["properties"]["pattern"].as_str().unwrap().starts_with("boot:"), "{isa}");
+    assert!(
+        isa["properties"]["pattern"]
+            .as_str()
+            .unwrap()
+            .starts_with("boot:"),
+        "{isa}"
+    );
     let related = db
         .run("CYPHER 'MATCH (a:Concept)-[:RELATED_TO]->(b:Concept) RETURN a.key AS a, b.key AS b'")
         .rows;
-    let pair = format!("{}>{}", related[0]["a"].as_str().unwrap(), related[0]["b"].as_str().unwrap());
+    let pair = format!(
+        "{}>{}",
+        related[0]["a"].as_str().unwrap(),
+        related[0]["b"].as_str().unwrap()
+    );
     assert_eq!(pair, "alfa>beta");
     let alias = db
         .run("CYPHER 'MATCH (a:Concept)-[:ALIAS_OF]->(b:Concept) RETURN a.key AS a, b.key AS b'")
@@ -501,7 +590,10 @@ fn maturation_at_20_and_doubling_learns_patterns_cooccurrence_and_aliases() {
         )
         .ids[0]
         .clone();
-    assert_eq!(rels(&graph_of(&mut db, "notas", &probe2), "RELATED_TO").len(), 1);
+    assert_eq!(
+        rels(&graph_of(&mut db, "notas", &probe2), "RELATED_TO").len(),
+        1
+    );
 }
 
 // @id TEST-INT-kg-011 @fr FR-137 @type INTEGRATION
@@ -514,11 +606,16 @@ fn derive_off_does_not_learn_suggest_learns_and_rebuild_rebuilds() {
     });
     off.run("CREATE COLLECTION notas");
     let id = off
-        .run(&format!(r#"INSERT INTO notas DOC {{"title": "X"}} NOTE '{EXAMPLE}'"#))
+        .run(&format!(
+            r#"INSERT INTO notas DOC {{"title": "X"}} NOTE '{EXAMPLE}'"#
+        ))
         .ids[0]
         .clone();
     let g = graph_of(&mut off, "notas", &id);
-    assert!(rels(&g, "MENTIONS").is_empty(), "derive off disables kg::plan: {g}");
+    assert!(
+        rels(&g, "MENTIONS").is_empty(),
+        "derive off disables kg::plan: {g}"
+    );
     assert_eq!(off.engine.derive_step(10).unwrap(), 0);
     assert_eq!(off.code("DERIVE REBUILD notas"), "DRV-DISABLED");
 
@@ -536,7 +633,11 @@ fn derive_off_does_not_learn_suggest_learns_and_rebuild_rebuilds() {
     let leaves = db.run("EVIDENCE STATUS").counts["leaves"];
     let out = db.run("DERIVE REBUILD notas");
     assert_eq!(out.counts["rebuilt"], 1);
-    assert_eq!(db.run("EVIDENCE STATUS").counts["leaves"], leaves, "cache only");
+    assert_eq!(
+        db.run("EVIDENCE STATUS").counts["leaves"],
+        leaves,
+        "cache only"
+    );
     let probe2 = db
         .run_with(
             "INSERT INTO notas DOC $d NOTE $n",
@@ -545,7 +646,10 @@ fn derive_off_does_not_learn_suggest_learns_and_rebuild_rebuilds() {
         )
         .ids[0]
         .clone();
-    assert_eq!(rels(&graph_of(&mut db, "notas", &probe2), "RELATED_TO").len(), 16);
+    assert_eq!(
+        rels(&graph_of(&mut db, "notas", &probe2), "RELATED_TO").len(),
+        16
+    );
 }
 
 // @id TEST-INT-kg-012 @fr FR-135 @type INTEGRATION
@@ -559,7 +663,10 @@ fn regenerate_graph_applies_learning_to_old_records_and_only_changes_those() {
     assert!(rels(&old_alias_graph, "ALIAS_OF").is_empty());
     db.engine.derive_step(256).unwrap();
     let first_regenerate = db.run("REGENERATE GRAPH ON notas");
-    assert!(first_regenerate.counts["regenerated"] >= 18, "{first_regenerate:?}");
+    assert!(
+        first_regenerate.counts["regenerated"] >= 18,
+        "{first_regenerate:?}"
+    );
     assert_eq!(db.run("REGENERATE GRAPH ON notas").counts["regenerated"], 0);
     let g = graph_of(&mut db, "notas", &ids[0]);
     assert_eq!(rels(&g, "ALIAS_OF").len(), 1, "{g}");
@@ -579,7 +686,9 @@ fn check_graph_reports_metrics_violations_kinds_roles_languages_and_works_off() 
     let mut db = TestDb::new();
     db.run("CREATE COLLECTION notas");
     let id = db
-        .run(&format!(r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#))
+        .run(&format!(
+            r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#
+        ))
         .ids[0]
         .clone();
     let leaves = db.run("EVIDENCE STATUS").counts["leaves"];
@@ -587,7 +696,11 @@ fn check_graph_reports_metrics_violations_kinds_roles_languages_and_works_off() 
     assert_eq!(all.columns[0], "id");
     assert_eq!(all.columns.len(), 11);
     let rows = &all.rows;
-    assert!(rows.iter().any(|r| r["kind"] == "metric" && r["subject"] == "nodes"), "{rows:?}");
+    assert!(
+        rows.iter()
+            .any(|r| r["kind"] == "metric" && r["subject"] == "nodes"),
+        "{rows:?}"
+    );
     let nodes = rows
         .iter()
         .find(|r| r["kind"] == "metric" && r["subject"] == "nodes")
@@ -610,10 +723,17 @@ fn check_graph_reports_metrics_violations_kinds_roles_languages_and_works_off() 
         assert_eq!(a["id"], b["id"]);
         assert_eq!(a["kind"], b["kind"]);
         assert_eq!(a["method"], "kg-check-v1");
-        assert_ne!(a["explanation"], b["explanation"], "explanation is localized");
+        assert_ne!(
+            a["explanation"], b["explanation"],
+            "explanation is localized"
+        );
     }
     db.session.role = Role::Admin;
-    assert_eq!(db.run("EVIDENCE STATUS").counts["leaves"], leaves, "read-only");
+    assert_eq!(
+        db.run("EVIDENCE STATUS").counts["leaves"],
+        leaves,
+        "read-only"
+    );
     // Planted stored-graph violation: rename a Concept key to duplicate another one.
     drop(db.engine);
     let path = db.dir.path().join("db.redb");
@@ -621,17 +741,24 @@ fn check_graph_reports_metrics_violations_kinds_roles_languages_and_works_off() 
     {
         let tx = redb_db.begin_write().unwrap();
         {
-            let mut table = tx.open_table(redb::TableDefinition::<&[u8], &[u8]>::new("graph_nodes")).unwrap();
+            let mut table = tx
+                .open_table(redb::TableDefinition::<&[u8], &[u8]>::new("graph_nodes"))
+                .unwrap();
             let items: Vec<(Vec<u8>, Vec<u8>)> = table
                 .iter()
                 .unwrap()
-                .filter_map(|r| r.ok().map(|(k, v)| (k.value().to_vec(), v.value().to_vec())))
+                .filter_map(|r| {
+                    r.ok()
+                        .map(|(k, v)| (k.value().to_vec(), v.value().to_vec()))
+                })
                 .collect();
             for (k, v) in items {
                 let mut n: Value = serde_json::from_slice(&v).unwrap();
                 if n["props"]["key"] == json!("capivara") {
                     n["props"]["key"] = json!("mamifero");
-                    table.insert(k.as_slice(), serde_json::to_vec(&n).unwrap().as_slice()).unwrap();
+                    table
+                        .insert(k.as_slice(), serde_json::to_vec(&n).unwrap().as_slice())
+                        .unwrap();
                 }
             }
         }
@@ -640,10 +767,17 @@ fn check_graph_reports_metrics_violations_kinds_roles_languages_and_works_off() 
     drop(redb_db);
     let engine = fouralldb_core::engine::Engine::open(
         db.dir.path(),
-        EngineConfig { workers: 2, ..EngineConfig::default() },
+        EngineConfig {
+            workers: 2,
+            ..EngineConfig::default()
+        },
     )
     .unwrap();
-    let mut db = TestDb { dir: db.dir, engine, session: db.session };
+    let mut db = TestDb {
+        dir: db.dir,
+        engine,
+        session: db.session,
+    };
     let v = db.run("CHECK GRAPH ON notas KIND violations");
     assert_eq!(v.counts["violations"], 1);
     assert_eq!(v.rows[0]["state"], "KG-UNIQUE", "{:?}", v.rows);
@@ -654,7 +788,9 @@ fn check_graph_reports_metrics_violations_kinds_roles_languages_and_works_off() 
         ..EngineConfig::default()
     });
     off.run("CREATE COLLECTION notas");
-    off.run(&format!(r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#));
+    off.run(&format!(
+        r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#
+    ));
     let c = off.run("CHECK GRAPH ON notas");
     assert!(c.rows.iter().any(|r| r["kind"] == "metric"), "{:?}", c.rows);
     assert!(c.rows.iter().all(|r| r["kind"] != "review"));
@@ -669,7 +805,15 @@ fn show_ontology_has_stable_columns_order_and_version_and_fails_on_missing_colle
     let o = db.run("SHOW ONTOLOGY");
     assert_eq!(
         o.columns,
-        ["kind", "name", "from", "to", "cardinality", "flags", "version"]
+        [
+            "kind",
+            "name",
+            "from",
+            "to",
+            "cardinality",
+            "flags",
+            "version"
+        ]
     );
     assert_eq!(o.rows[0]["kind"], "class");
     assert_eq!(o.rows[0]["name"], "Record");
@@ -693,7 +837,10 @@ fn check_and_ontology_remain_valid_identifiers() {
     db.run(r#"INSERT INTO ontology DOC {"title": "O"} NOTE "A lontra é um mustelideo.""#);
     assert_eq!(db.run("FIND IN check").rows.len(), 1);
     assert_eq!(db.run("FIND IN ontology").rows.len(), 1);
-    assert_eq!(db.run("SHOW ONTOLOGY ON ontology").rows.len() as u64, o_len());
+    assert_eq!(
+        db.run("SHOW ONTOLOGY ON ontology").rows.len() as u64,
+        o_len()
+    );
     let c = db.run("CHECK GRAPH ON check KIND violations");
     assert_eq!(c.counts["violations"], 0);
 }
@@ -709,7 +856,9 @@ fn prove_record_payload_has_note_graph_and_export_omits_it_while_import_regenera
     let mut db = TestDb::new();
     db.run("CREATE COLLECTION notas");
     let id = db
-        .run(&format!(r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#))
+        .run(&format!(
+            r#"INSERT INTO notas DOC {{"title": "C"}} NOTE '{EXAMPLE}'"#
+        ))
         .ids[0]
         .clone();
     let o = db.run(&format!("PROVE RECORD FROM notas ID '{id}' WITH PAYLOAD"));
@@ -729,7 +878,10 @@ fn prove_record_payload_has_note_graph_and_export_omits_it_while_import_regenera
         let p = f.unwrap().path();
         if p.is_file() {
             let t = std::fs::read_to_string(&p).unwrap_or_default();
-            assert!(!t.contains("MENTIONS"), "export omits generated graph in {p:?}");
+            assert!(
+                !t.contains("MENTIONS"),
+                "export omits generated graph in {p:?}"
+            );
             assert!(!t.contains("IS_A"), "export omits generated graph in {p:?}");
         }
     }

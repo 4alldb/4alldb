@@ -2,9 +2,7 @@
 //! Blocking + Fellegi–Sunter alias resolution (FR-138). Blocking proposes deterministic candidate
 //! pairs; five boolean evidences weigh each pair; union-find canonicalizes aliases without cycles.
 
-use super::{
-    AliasEntry, AliasesFile, CorpusNote, KG_METHOD_VERSION, ReviewFile, ReviewPair,
-};
+use super::{AliasEntry, AliasesFile, CorpusNote, KG_METHOD_VERSION, ReviewFile, ReviewPair};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Blocks with more keys than this are hubs and ignored.
@@ -43,9 +41,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
         cur[0] = i + 1;
         for (j, cb) in b.iter().enumerate() {
             let cost = usize::from(ca != cb);
-            cur[j + 1] = (prev[j + 1] + 1)
-                .min(cur[j] + 1)
-                .min(prev[j] + cost);
+            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
         }
         std::mem::swap(&mut prev, &mut cur);
     }
@@ -116,8 +112,7 @@ pub(crate) fn decide(w: f64) -> &'static str {
 }
 
 fn is_stopword_key(key: &str) -> bool {
-    key.split_whitespace()
-        .all(|w| crate::engine::lexical::stopword(w))
+    key.split_whitespace().all(crate::engine::lexical::stopword)
 }
 
 fn valid_key(key: &str) -> bool {
@@ -346,14 +341,12 @@ pub(crate) fn learn(
             "link" => {
                 auto_links.insert((a, b));
             }
-            "review" => {
-                if !seed_links.contains(&(a.clone(), b.clone())) {
-                    review.push(ReviewPair {
-                        a,
-                        b,
-                        score: round3(w),
-                    });
-                }
+            "review" if !seed_links.contains(&(a.clone(), b.clone())) => {
+                review.push(ReviewPair {
+                    a,
+                    b,
+                    score: round3(w),
+                });
             }
             _ => {}
         }
@@ -414,10 +407,22 @@ mod tests {
         .map(str::to_owned)
         .collect();
         let got = blocking_candidates(&keys);
-        assert!(got.contains(&("alpha".to_owned(), "alphabet".to_owned())), "{got:?}");
-        assert!(got.contains(&("inteligencia artifical".to_owned(), "inteligencia artificial".to_owned())));
-        assert!(got.contains(&("unb".to_owned(), "universidade nacional brasilia".to_owned())));
-        assert!(got.iter().all(|(a, b)| a != "xy" && b != "xy" && a != "the" && b != "the"));
+        assert!(
+            got.contains(&("alpha".to_owned(), "alphabet".to_owned())),
+            "{got:?}"
+        );
+        assert!(got.contains(&(
+            "inteligencia artifical".to_owned(),
+            "inteligencia artificial".to_owned()
+        )));
+        assert!(got.contains(&(
+            "unb".to_owned(),
+            "universidade nacional brasilia".to_owned()
+        )));
+        assert!(
+            got.iter()
+                .all(|(a, b)| a != "xy" && b != "xy" && a != "the" && b != "the")
+        );
         assert_eq!(got, blocking_candidates(&keys));
         // A block larger than MAX_BLOCK is a hub and yields no pair.
         let big: BTreeSet<String> = (0..(MAX_BLOCK + 1))
@@ -442,17 +447,19 @@ mod tests {
             [false, false, false, false, false]
         );
         // Only head in common (short head makes prefix differ).
-        assert_eq!(
-            evidence("a b", "a c"),
-            [false, false, false, false, true]
-        );
+        assert_eq!(evidence("a b", "a c"), [false, false, false, false, true]);
     }
 
     // @id TEST-UNIT-kg-052 @fr FR-138 @type UNIT
     #[test]
     fn fellegi_sunter_scores_and_thresholds_match_the_numeric_examples() {
         let cases = [
-            ("inteligencia artificial", "inteligencia artifical", 6.594, "link"),
+            (
+                "inteligencia artificial",
+                "inteligencia artifical",
+                6.594,
+                "link",
+            ),
             ("ia", "inteligencia artificial", 3.921, "link"),
             ("alpha", "omega", -2.399, "reject"),
             ("a b", "a c", -0.001, "review"),

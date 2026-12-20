@@ -887,6 +887,10 @@ pub(crate) fn insert(
 
 /// Recomputes the generated part of a record's graph after its document, note or graph changed
 /// (FR-105). A record stored without the marker (`_graph`) is left as it is.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the transaction, the record and the per-statement state the generator reads"
+)]
 pub(crate) fn refresh_generated(
     tx: &redb::WriteTransaction,
     id: Uuid,

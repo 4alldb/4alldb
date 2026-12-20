@@ -208,6 +208,10 @@ impl LoadState {
     }
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one slot per collection: boxing saves nothing that matters"
+)]
 enum Slot {
     Loading {
         state: Arc<LoadState>,

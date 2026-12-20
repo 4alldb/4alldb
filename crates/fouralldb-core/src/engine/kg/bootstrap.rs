@@ -3,9 +3,7 @@
 //! pairs, estimates their precision against the mention lexicon and keeps only precise ones.
 
 use super::hearst::{self, IsAEdge, Np};
-use super::{
-    BootPattern, CorpusNote, KG_METHOD_VERSION, PatternsFile,
-};
+use super::{BootPattern, CorpusNote, KG_METHOD_VERSION, PatternsFile};
 use crate::engine::lexical::Token;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,9 +20,36 @@ pub(crate) const MAX_PATTERNS: usize = 128;
 
 /// Folded tokens allowed as literals in a learned connector; any other content token becomes `*`.
 const CUES: &[&str] = &[
-    "such", "as", "is", "a", "are", "an", "e", "um", "uma", "sao", "como", "tais",
-    "incluindo", "inclui", "including", "like", "especialmente", "da", "do", "de", "of",
-    "the", "para", "for", "in", "em", "com", "with", "ou", "or",
+    "such",
+    "as",
+    "is",
+    "a",
+    "are",
+    "an",
+    "e",
+    "um",
+    "uma",
+    "sao",
+    "como",
+    "tais",
+    "incluindo",
+    "inclui",
+    "including",
+    "like",
+    "especialmente",
+    "da",
+    "do",
+    "de",
+    "of",
+    "the",
+    "para",
+    "for",
+    "in",
+    "em",
+    "com",
+    "with",
+    "ou",
+    "or",
 ];
 
 fn round3(x: f64) -> f64 {
@@ -111,17 +136,12 @@ fn collect_edges(note: usize, note_ref: &CorpusNote) -> Vec<WindowOcc> {
 }
 
 fn is_stopword_key(key: &str) -> bool {
-    key.split_whitespace()
-        .all(|w| crate::engine::lexical::stopword(w))
+    key.split_whitespace().all(crate::engine::lexical::stopword)
 }
 
 /// True when a pair is acceptable as a learned edge: no self-loop, no stopword key and no hub
 /// (a key in more than 20% of the records).
-fn pair_allowed(
-    pair: &(String, String),
-    df: &BTreeMap<String, u64>,
-    total_records: u64,
-) -> bool {
+fn pair_allowed(pair: &(String, String), df: &BTreeMap<String, u64>, total_records: u64) -> bool {
     if pair.0 == pair.1 || pair.0.is_empty() || pair.1.is_empty() {
         return false;
     }
@@ -156,11 +176,16 @@ pub(crate) fn rank_patterns(mut list: Vec<(BootPattern, f64)>) -> Vec<(BootPatte
 
 /// Applies one boot pattern to the corpus, returning unique `(note, hypo, hyper)` matches and
 /// their occurrence windows. Only pairs whose two keys are in the note's mention lexicon count.
+/// `(note, (hypo, hyper))` matches.
+type Matches = Vec<(usize, (String, String))>;
+/// Generalized pattern `(head, tail)` → seed pairs that support it.
+type Support = BTreeMap<(String, Vec<String>), BTreeSet<(String, String)>>;
+
 fn apply_pattern(
     notes: &[CorpusNote],
     lexicon: &[BTreeSet<String>],
     pat: &BootPattern,
-) -> (Vec<(usize, (String, String))>, Vec<WindowOcc>) {
+) -> (Matches, Vec<WindowOcc>) {
     let mut matches: BTreeMap<(usize, String, String), ()> = BTreeMap::new();
     let mut occs = Vec::new();
     for (i, note) in notes.iter().enumerate() {
@@ -209,14 +234,8 @@ pub(crate) fn learn(notes: &[CorpusNote]) -> PatternsFile {
             if occ.pair.0 == occ.pair.1 {
                 continue;
             }
-            seed_notes
-                .entry(occ.pair.clone())
-                .or_default()
-                .insert(i);
-            occs_by_pair
-                .entry(occ.pair.clone())
-                .or_default()
-                .push(occ);
+            seed_notes.entry(occ.pair.clone()).or_default().insert(i);
+            occs_by_pair.entry(occ.pair.clone()).or_default().push(occ);
         }
     }
     let mut seed_pairs: BTreeSet<(String, String)> = seed_notes
@@ -231,8 +250,7 @@ pub(crate) fn learn(notes: &[CorpusNote]) -> PatternsFile {
     for _ in 0..BOOT_ROUNDS {
         rounds += 1;
         // Candidate generalized patterns from occurrences of seed pairs.
-        let mut cand_support: BTreeMap<(String, Vec<String>), BTreeSet<(String, String)>> =
-            BTreeMap::new();
+        let mut cand_support: Support = BTreeMap::new();
         for (pair, list) in &occs_by_pair {
             if !seed_pairs.contains(pair) {
                 continue;
@@ -349,8 +367,8 @@ pub(crate) fn learn(notes: &[CorpusNote]) -> PatternsFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::kg::extract::{extract, ExtractOpts};
     use crate::engine::kg::KgState;
+    use crate::engine::kg::extract::{ExtractOpts, extract};
     use crate::engine::lexical::tokenize;
 
     fn corpus(texts: &[&str]) -> Vec<CorpusNote> {
@@ -431,19 +449,32 @@ mod tests {
         df.insert("hub".to_owned(), 10);
         df.insert("gato".to_owned(), 1);
         df.insert("felino".to_owned(), 1);
-        assert!(!pair_allowed(&("gato".to_owned(), "gato".to_owned()), &df, 10));
-        assert!(!pair_allowed(&("gato".to_owned(), "hub".to_owned()), &df, 10));
-        assert!(!pair_allowed(&("the".to_owned(), "felino".to_owned()), &df, 10));
-        assert!(pair_allowed(&("gato".to_owned(), "felino".to_owned()), &df, 10));
+        assert!(!pair_allowed(
+            &("gato".to_owned(), "gato".to_owned()),
+            &df,
+            10
+        ));
+        assert!(!pair_allowed(
+            &("gato".to_owned(), "hub".to_owned()),
+            &df,
+            10
+        ));
+        assert!(!pair_allowed(
+            &("the".to_owned(), "felino".to_owned()),
+            &df,
+            10
+        ));
+        assert!(pair_allowed(
+            &("gato".to_owned(), "felino".to_owned()),
+            &df,
+            10
+        ));
     }
 
     // @id TEST-UNIT-kg-032 @fr FR-136 @type UNIT
     #[test]
     fn rounds_ids_sorting_and_cap_are_bounded_and_deterministic() {
-        let notes = corpus(&[
-            "A capivara é um mamífero.",
-            "A capivara é um mamífero.",
-        ]);
+        let notes = corpus(&["A capivara é um mamífero.", "A capivara é um mamífero."]);
         let a = learn(&notes);
         let b = learn(&notes);
         assert_eq!(a, b);
